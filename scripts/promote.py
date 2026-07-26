@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -43,6 +44,24 @@ DEFAULT_CURRENT_CANDIDATE_STATE_PATH = (
 DEFAULT_CANDIDATE_SELECTION_EVENTS_PATH = (
     "evidence/candidate_selection/candidate_selection_events.jsonl"
 )
+
+PROMOTION_METADATA_FIELDS = (
+    "promotion_actor",
+    "promotion_workflow_run_id",
+    "promotion_workflow_name",
+    "promotion_repository",
+    "promotion_git_sha",
+    "promotion_request_reason",
+)
+
+PROMOTION_METADATA_ENV = {
+    "promotion_actor": ("PROMOTION_ACTOR",),
+    "promotion_workflow_run_id": ("PROMOTION_WORKFLOW_RUN_ID",),
+    "promotion_workflow_name": ("PROMOTION_WORKFLOW_NAME",),
+    "promotion_repository": ("PROMOTION_REPOSITORY",),
+    "promotion_git_sha": ("PROMOTION_GIT_SHA",),
+    "promotion_request_reason": ("PROMOTION_REQUEST_REASON",),
+}
 
 
 def parse_args() -> argparse.Namespace:
@@ -108,8 +127,101 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_PROMOTION_EVIDENCE_CONTRACT_PATH,
         help="Promotion evidence contract YAML path.",
     )
+    parser.add_argument(
+        "--expected-selected-run-id",
+        default=None,
+        help=(
+            "If set, fail unless the selected candidate run_id matches this value. "
+            "Used by the controlled GitHub Actions promotion workflow."
+        ),
+    )
+    parser.add_argument(
+        "--promotion-actor",
+        default=None,
+        help="Actor who requested promotion. Falls back to PROMOTION_ACTOR.",
+    )
+    parser.add_argument(
+        "--promotion-workflow-run-id",
+        default=None,
+        help=(
+            "GitHub Actions workflow run id. "
+            "Falls back to PROMOTION_WORKFLOW_RUN_ID."
+        ),
+    )
+    parser.add_argument(
+        "--promotion-workflow-name",
+        default=None,
+        help=(
+            "GitHub Actions workflow name. "
+            "Falls back to PROMOTION_WORKFLOW_NAME."
+        ),
+    )
+    parser.add_argument(
+        "--promotion-repository",
+        default=None,
+        help="Repository identity. Falls back to PROMOTION_REPOSITORY.",
+    )
+    parser.add_argument(
+        "--promotion-git-sha",
+        default=None,
+        help="Git SHA for this promotion request. Falls back to PROMOTION_GIT_SHA.",
+    )
+    parser.add_argument(
+        "--promotion-request-reason",
+        default=None,
+        help=(
+            "Human reason for the promotion request. "
+            "Falls back to PROMOTION_REQUEST_REASON. "
+            "Does not overwrite policy-derived promotion_reason."
+        ),
+    )
 
     return parser.parse_args()
+
+
+def _env_first(*names: str) -> str | None:
+    for name in names:
+        value = os.getenv(name)
+        if value is not None and str(value).strip():
+            return str(value).strip()
+    return None
+
+
+def resolve_promotion_metadata(args: argparse.Namespace) -> dict[str, str | None]:
+    metadata: dict[str, str | None] = {}
+
+    for field in PROMOTION_METADATA_FIELDS:
+        cli_value = getattr(args, field, None)
+        if cli_value is not None and str(cli_value).strip():
+            metadata[field] = str(cli_value).strip()
+            continue
+        metadata[field] = _env_first(*PROMOTION_METADATA_ENV[field])
+
+    return metadata
+
+
+def assert_expected_selected_run_id(
+    *,
+    selected_candidate: dict[str, Any] | None,
+    expected_selected_run_id: str | None,
+) -> None:
+    if expected_selected_run_id is None or not str(expected_selected_run_id).strip():
+        return
+
+    expected = str(expected_selected_run_id).strip()
+
+    if selected_candidate is None:
+        raise SystemExit(
+            "Expected selected run_id "
+            f"{expected}, but no candidate was selected."
+        )
+
+    actual = selected_candidate["run_id"]
+    if actual != expected:
+        raise SystemExit(
+            "Selected candidate run_id mismatch: "
+            f"expected={expected} actual={actual}"
+        )
 
 
 def get_experiment_id(experiment_name: str) -> str:
@@ -653,6 +765,7 @@ def build_candidate_selection_report(
     current_candidate_run_ids: list[str] | None = None,
     baseline_guard: dict[str, Any] | None = None,
     promotion_evidence_contract: dict[str, Any] | None = None,
+    promotion_metadata: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     candidate_evaluations = evaluate_candidates(
         candidate_runs=candidate_runs,
@@ -706,6 +819,11 @@ def build_candidate_selection_report(
         baseline_run_id=baseline_run["run_id"],
     )
 
+    metadata = {
+        field: None if promotion_metadata is None else promotion_metadata.get(field)
+        for field in PROMOTION_METADATA_FIELDS
+    }
+
     return {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "mode": "apply" if apply else "dry_run",
@@ -744,6 +862,7 @@ def build_candidate_selection_report(
         ],
         "candidate_status_transitions": candidate_status_transitions,
         "candidate_lifecycle": lifecycle_plan,
+        **metadata,
     }
 
 
@@ -757,6 +876,15 @@ def build_markdown_report(report: dict[str, Any]) -> str:
         f"- Experiment: `{report['experiment_name']}`",
         f"- Comparison group: `{report['comparison_group_id']}`",
         f"- Selection status: `{report['selection_status']}`",
+        "",
+        "## Promotion Request Traceability",
+        "",
+        f"- Actor: `{report.get('promotion_actor')}`",
+        f"- Workflow: `{report.get('promotion_workflow_name')}`",
+        f"- Workflow run id: `{report.get('promotion_workflow_run_id')}`",
+        f"- Repository: `{report.get('promotion_repository')}`",
+        f"- Git SHA: `{report.get('promotion_git_sha')}`",
+        f"- Request reason: `{report.get('promotion_request_reason')}`",
         "",
         "## Policy",
         "",
@@ -888,6 +1016,7 @@ def build_markdown_report(report: dict[str, Any]) -> str:
             "This report selects a candidate only according to the offline candidate-selection policy.",
             "It does not deploy the model and does not claim production readiness.",
             "MLflow tags are written only when the script runs with `--apply`.",
+            "Policy-derived `promotion_reason` is separate from human `promotion_request_reason`.",
             "",
         ]
     )
@@ -927,6 +1056,13 @@ def apply_mlflow_candidate_tags(
         "previous_current_candidate_run_ids",
         ",".join(lifecycle["previous_current_candidate_run_ids"]),
     )
+
+    for field in PROMOTION_METADATA_FIELDS:
+        value = report.get(field)
+        if value is not None and str(value).strip():
+            client.set_tag(selected_run_id, field, str(value).strip())
+
+    client.set_tag(selected_run_id, "promotion_apply_mode", "workflow")
 
     evidence_contract = report.get("promotion_evidence_contract") or {}
 
@@ -1018,6 +1154,7 @@ def main() -> None:
     promotion_evidence_contract = load_promotion_evidence_contract(
         args.promotion_evidence_contract_path
     )
+    promotion_metadata = resolve_promotion_metadata(args)
     experiment_id = get_experiment_id(args.experiment_name)
 
     raw_runs = load_comparison_group_runs(
@@ -1063,6 +1200,7 @@ def main() -> None:
         current_candidate_run_ids=current_candidate_run_ids,
         baseline_guard=baseline_guard,
         promotion_evidence_contract=promotion_evidence_contract,
+        promotion_metadata=promotion_metadata,
     )
 
     json_path, md_path = write_report(
@@ -1088,6 +1226,11 @@ def main() -> None:
     if report["selected_candidate"] is None:
         print("No candidate selected.")
         raise SystemExit(2)
+
+    assert_expected_selected_run_id(
+        selected_candidate=report["selected_candidate"],
+        expected_selected_run_id=args.expected_selected_run_id,
+    )
 
     if args.apply:
         apply_mlflow_candidate_tags(
@@ -1122,6 +1265,16 @@ def main() -> None:
                 "policy_version": report["candidate_selection_policy"][
                     "policy_version"
                 ],
+                "promotion_actor": report.get("promotion_actor"),
+                "promotion_workflow_run_id": report.get(
+                    "promotion_workflow_run_id"
+                ),
+                "promotion_workflow_name": report.get("promotion_workflow_name"),
+                "promotion_repository": report.get("promotion_repository"),
+                "promotion_git_sha": report.get("promotion_git_sha"),
+                "promotion_request_reason": report.get(
+                    "promotion_request_reason"
+                ),
             },
             events_path=args.candidate_selection_events_path,
         )

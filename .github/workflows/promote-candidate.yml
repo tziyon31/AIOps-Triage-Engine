@@ -1,0 +1,243 @@
+name: Controlled Candidate Promotion
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment_name:
+        description: MLflow experiment containing the comparison group
+        required: true
+        default: aiops-triage/stage-5-6/official-experiments
+        type: string
+      comparison_group_id:
+        description: comparison_group_id to evaluate
+        required: true
+        type: string
+      baseline_run_id:
+        description: Baseline MLflow run id
+        required: true
+        type: string
+      expected_selected_run_id:
+        description: Expected selected candidate run id (workflow fails on mismatch)
+        required: true
+        type: string
+      apply:
+        description: Explicit apply switch. Default is dry-run only.
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      promotion_request_reason:
+        description: Human reason for this promotion request
+        required: true
+        type: string
+      allow_non_current_baseline:
+        description: Allow baseline that does not match current candidate
+        required: true
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      baseline_override_reason:
+        description: Required when allow_non_current_baseline=true
+        required: false
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  controlled-candidate-promotion:
+    name: controlled-candidate-promotion
+    runs-on: ubuntu-latest
+    env:
+      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      PROMOTION_ACTOR: ${{ github.actor }}
+      PROMOTION_WORKFLOW_RUN_ID: ${{ github.run_id }}
+      PROMOTION_WORKFLOW_NAME: ${{ github.workflow }}
+      PROMOTION_REPOSITORY: ${{ github.repository }}
+      PROMOTION_GIT_SHA: ${{ github.sha }}
+      PROMOTION_REQUEST_REASON: ${{ inputs.promotion_request_reason }}
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_SSH_USER: ${{ secrets.EC2_SSH_USER }}
+      EC2_SECURITY_GROUP_ID: ${{ secrets.EC2_SECURITY_GROUP_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Get GitHub runner public IP
+        id: runner_ip
+        run: |
+          set -euo pipefail
+          IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+          if [ -z "${IP}" ]; then
+            echo "Failed to resolve runner public IP"
+            exit 1
+          fi
+          echo "ipv4=${IP}" >> "$GITHUB_OUTPUT"
+          echo "Runner public IP: ${IP}"
+
+      - name: Authorize temporary SSH ingress
+        id: authorize_ssh
+        run: |
+          set -euo pipefail
+          aws ec2 authorize-security-group-ingress \
+            --group-id "${EC2_SECURITY_GROUP_ID}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32,Description=gha-controlled-promotion-${{ github.run_id }}}]"
+          echo "authorized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare SSH key and known_hosts
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.EC2_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Open SSH tunnel to MLflow
+        run: |
+          set -euo pipefail
+          ssh -f -N \
+            -L 5000:127.0.0.1:5000 \
+            -o IdentitiesOnly=yes \
+            -o ExitOnForwardFailure=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -i ~/.ssh/id_ed25519 \
+            "${EC2_SSH_USER}@${EC2_HOST}"
+          sleep 2
+
+      - name: Verify MLflow reachable via tunnel
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            if curl -fsS \
+              -u "${MLFLOW_TRACKING_USERNAME}:${MLFLOW_TRACKING_PASSWORD}" \
+              "http://127.0.0.1:5000/" >/dev/null; then
+              echo "MLflow tunnel healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MLflow was not reachable at http://127.0.0.1:5000"
+          exit 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e .; fi
+
+      - name: Validate baseline override inputs
+        run: |
+          set -euo pipefail
+          if [ "${{ inputs.allow_non_current_baseline }}" = "true" ]; then
+            if [ -z "${{ inputs.baseline_override_reason }}" ]; then
+              echo "baseline_override_reason is required when allow_non_current_baseline=true"
+              exit 1
+            fi
+          fi
+
+      - name: Basic lint / syntax check
+        run: python -m compileall src tests scripts
+
+      - name: Run targeted promotion tests
+        env:
+          LOG_TRIAGE_DISABLE_LLM: "1"
+          LOG_TRIAGE_DISABLE_MLFLOW: "1"
+        run: |
+          python -m pytest \
+            tests/test_promote.py \
+            tests/test_promotion_evidence.py \
+            tests/test_candidate_selection_report_validation.py \
+            -v
+
+      - name: Run promotion dry-run
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${{ inputs.allow_non_current_baseline }}" = "true" ]; then
+            EXTRA_ARGS+=(--allow-non-current-baseline)
+            EXTRA_ARGS+=(--baseline-override-reason "${{ inputs.baseline_override_reason }}")
+          fi
+          python scripts/promote.py \
+            --experiment-name "${{ inputs.experiment_name }}" \
+            --comparison-group-id "${{ inputs.comparison_group_id }}" \
+            --baseline-run-id "${{ inputs.baseline_run_id }}" \
+            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
+            --promotion-request-reason "${{ inputs.promotion_request_reason }}" \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Validate dry-run candidate selection report
+        run: |
+          python scripts/validate_candidate_selection_report.py \
+            --report-path evidence/candidate_selection/candidate_selection_report.json \
+            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
+            --expected-mode dry_run
+
+      - name: Run promotion apply
+        if: ${{ inputs.apply == 'true' }}
+        run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ "${{ inputs.allow_non_current_baseline }}" = "true" ]; then
+            EXTRA_ARGS+=(--allow-non-current-baseline)
+            EXTRA_ARGS+=(--baseline-override-reason "${{ inputs.baseline_override_reason }}")
+          fi
+          python scripts/promote.py \
+            --experiment-name "${{ inputs.experiment_name }}" \
+            --comparison-group-id "${{ inputs.comparison_group_id }}" \
+            --baseline-run-id "${{ inputs.baseline_run_id }}" \
+            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
+            --promotion-request-reason "${{ inputs.promotion_request_reason }}" \
+            --apply \
+            "${EXTRA_ARGS[@]}"
+
+      - name: Validate apply candidate selection report
+        if: ${{ inputs.apply == 'true' }}
+        run: |
+          python scripts/validate_candidate_selection_report.py \
+            --report-path evidence/candidate_selection/candidate_selection_report.json \
+            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
+            --expected-mode apply
+
+      - name: Upload candidate selection report artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: candidate-selection-report-${{ github.run_id }}
+          path: evidence/candidate_selection/
+          if-no-files-found: warn
+
+      - name: Revoke temporary SSH ingress
+        if: always() && steps.authorize_ssh.outputs.authorized == 'true'
+        run: |
+          set -euo pipefail
+          aws ec2 revoke-security-group-ingress \
+            --group-id "${EC2_SECURITY_GROUP_ID}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32}]" \
+            || echo "Revoke returned non-zero; rule may already be absent"
