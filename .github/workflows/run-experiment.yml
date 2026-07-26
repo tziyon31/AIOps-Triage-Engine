@@ -63,22 +63,66 @@ jobs:
         id: runner_ip
         run: |
           set -euo pipefail
-          IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
-          if [ -z "${IP}" ]; then
+          RUNNER_IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+          if [ -z "${RUNNER_IP}" ]; then
             echo "Failed to resolve runner public IP"
             exit 1
           fi
-          echo "ipv4=${IP}" >> "$GITHUB_OUTPUT"
-          echo "Runner public IP: ${IP}"
+          # Require IPv4 so the temporary SG rule uses CIDR /32 correctly.
+          if ! [[ "${RUNNER_IP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Runner public IP is not IPv4: ${RUNNER_IP}"
+            exit 1
+          fi
+          echo "ipv4=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+          echo "RUNNER_IP=${RUNNER_IP}" >> "$GITHUB_ENV"
+          echo "Runner IP: ${RUNNER_IP}"
 
       - name: Authorize temporary SSH ingress
         id: authorize_ssh
         run: |
           set -euo pipefail
+          echo "Authorizing SSH /32 for runner IP ${RUNNER_IP} on SG ${EC2_SECURITY_GROUP_ID}"
           aws ec2 authorize-security-group-ingress \
             --group-id "${EC2_SECURITY_GROUP_ID}" \
-            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32,Description=gha-official-experiment-${{ github.run_id }}}]"
+            --protocol tcp \
+            --port 22 \
+            --cidr "${RUNNER_IP}/32"
           echo "authorized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verify temporary SSH ingress was added
+        run: |
+          set -euo pipefail
+          echo "Security group under inspection: ${EC2_SECURITY_GROUP_ID}"
+          aws ec2 describe-security-groups \
+            --group-ids "${EC2_SECURITY_GROUP_ID}" \
+            --query "SecurityGroups[0].{GroupId:GroupId,GroupName:GroupName,IpPermissions:IpPermissions[?FromPort==\`22\`]}" \
+            --output json
+          MATCH="$(aws ec2 describe-security-groups \
+            --group-ids "${EC2_SECURITY_GROUP_ID}" \
+            --query "SecurityGroups[0].IpPermissions[?FromPort==\`22\`].IpRanges[?CidrIp=='${RUNNER_IP}/32'].CidrIp | [0]" \
+            --output text)"
+          if [ -z "${MATCH}" ] || [ "${MATCH}" = "None" ]; then
+            echo "Temporary SSH ingress for ${RUNNER_IP}/32 was not found on ${EC2_SECURITY_GROUP_ID}"
+            exit 1
+          fi
+          echo "Confirmed temporary SSH ingress for ${MATCH}"
+
+      - name: Wait for SSH reachability
+        run: |
+          set -euo pipefail
+          echo "Waiting for TCP/22 reachability to ${EC2_HOST} from runner ${RUNNER_IP}"
+          for i in $(seq 1 30); do
+            if nc -vz "${EC2_HOST}" 22; then
+              echo "SSH port is reachable"
+              exit 0
+            fi
+            echo "SSH not reachable yet; retry ${i}/30"
+            sleep 5
+          done
+          echo "SSH port 22 did not become reachable after temporary SG authorization."
+          echo "Check that EC2_SECURITY_GROUP_ID is the SG attached to the MLflow EC2 host,"
+          echo "and that the authorized CIDR is the GitHub runner IPv4 /32."
+          exit 1
 
       - name: Prepare SSH key and known_hosts
         run: |
@@ -98,7 +142,9 @@ jobs:
             -o IdentitiesOnly=yes \
             -o ExitOnForwardFailure=yes \
             -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=3 \
             -i ~/.ssh/id_ed25519 \
             "${EC2_SSH_USER}@${EC2_HOST}"
           sleep 2
@@ -197,5 +243,7 @@ jobs:
           set -euo pipefail
           aws ec2 revoke-security-group-ingress \
             --group-id "${EC2_SECURITY_GROUP_ID}" \
-            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32}]" \
+            --protocol tcp \
+            --port 22 \
+            --cidr "${RUNNER_IP}/32" \
             || echo "Revoke returned non-zero; rule may already be absent"
