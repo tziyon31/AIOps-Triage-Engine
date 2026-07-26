@@ -92,20 +92,46 @@ jobs:
       - name: Verify temporary SSH ingress was added
         run: |
           set -euo pipefail
-          echo "Security group under inspection: ${EC2_SECURITY_GROUP_ID}"
+
+          echo "Security group under inspection: $EC2_SECURITY_GROUP_ID"
+
           aws ec2 describe-security-groups \
-            --group-ids "${EC2_SECURITY_GROUP_ID}" \
-            --query "SecurityGroups[0].{GroupId:GroupId,GroupName:GroupName,IpPermissions:IpPermissions[?FromPort==\`22\`]}" \
-            --output json
-          MATCH="$(aws ec2 describe-security-groups \
-            --group-ids "${EC2_SECURITY_GROUP_ID}" \
-            --query "SecurityGroups[0].IpPermissions[?FromPort==\`22\`].IpRanges[?CidrIp=='${RUNNER_IP}/32'].CidrIp | [0]" \
-            --output text)"
-          if [ -z "${MATCH}" ] || [ "${MATCH}" = "None" ]; then
-            echo "Temporary SSH ingress for ${RUNNER_IP}/32 was not found on ${EC2_SECURITY_GROUP_ID}"
-            exit 1
-          fi
-          echo "Confirmed temporary SSH ingress for ${MATCH}"
+            --group-ids "$EC2_SECURITY_GROUP_ID" \
+            --output json > /tmp/sg.json
+
+          cat /tmp/sg.json
+
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+
+          cidr = f"{os.environ['RUNNER_IP']}/32"
+
+          with open("/tmp/sg.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+
+          found = False
+
+          for group in data.get("SecurityGroups", []):
+              for perm in group.get("IpPermissions", []):
+                  if perm.get("IpProtocol") != "tcp":
+                      continue
+                  if int(perm.get("FromPort", -1)) != 22:
+                      continue
+                  if int(perm.get("ToPort", -1)) != 22:
+                      continue
+
+                  for ip_range in perm.get("IpRanges", []):
+                      if ip_range.get("CidrIp") == cidr:
+                          found = True
+
+          if not found:
+              print(f"Temporary SSH ingress for {cidr} was not found")
+              sys.exit(1)
+
+          print(f"Temporary SSH ingress verified for {cidr}")
+          PY
 
       - name: Wait for SSH reachability
         run: |
