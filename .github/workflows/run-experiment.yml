@@ -1,0 +1,178 @@
+name: Official Experiment
+
+on:
+  workflow_dispatch:
+    inputs:
+      experiment_config:
+        description: Committed experiment YAML under config/experiments/
+        required: true
+        default: config/experiments/smoke_official_run.yaml
+        type: string
+      compare_variants:
+        description: Set to 1 to compare all variants from the experiment config
+        required: true
+        default: "0"
+        type: string
+      run_reason:
+        description: Human-readable reason for this official experiment run
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  official-experiment:
+    name: official-experiment
+    runs-on: ubuntu-latest
+    env:
+      LOG_TRIAGE_DISABLE_LLM: "1"
+      LOG_TRIAGE_DISABLE_MLFLOW: "0"
+      LOG_TRIAGE_EXPERIMENT_CONFIG: ${{ inputs.experiment_config }}
+      LOG_TRIAGE_COMPARE_VARIANTS: ${{ inputs.compare_variants }}
+      LOG_TRIAGE_OFFICIAL_RUN: "true"
+      LOG_TRIAGE_RUN_SOURCE: github_actions
+      LOG_TRIAGE_RUN_REASON: ${{ inputs.run_reason }}
+      LOG_TRIAGE_RUN_OWNER: ${{ github.actor }}
+      LOG_TRIAGE_GIT_SHA: ${{ github.sha }}
+      LOG_TRIAGE_WORKFLOW_RUN_ID: ${{ github.run_id }}
+      LOG_TRIAGE_WORKFLOW_NAME: ${{ github.workflow }}
+      LOG_TRIAGE_ACTOR: ${{ github.actor }}
+      LOG_TRIAGE_REPOSITORY: ${{ github.repository }}
+      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
+      MLFLOW_EXPERIMENT_NAME: aiops-triage/stage-5-6/official-experiments
+      AWS_REGION: ${{ secrets.AWS_REGION }}
+      EC2_HOST: ${{ secrets.EC2_HOST }}
+      EC2_SSH_USER: ${{ secrets.EC2_SSH_USER }}
+      EC2_SECURITY_GROUP_ID: ${{ secrets.EC2_SECURITY_GROUP_ID }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials (OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ secrets.AWS_REGION }}
+
+      - name: Get GitHub runner public IP
+        id: runner_ip
+        run: |
+          set -euo pipefail
+          IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+          if [ -z "${IP}" ]; then
+            echo "Failed to resolve runner public IP"
+            exit 1
+          fi
+          echo "ipv4=${IP}" >> "$GITHUB_OUTPUT"
+          echo "Runner public IP: ${IP}"
+
+      - name: Authorize temporary SSH ingress
+        id: authorize_ssh
+        run: |
+          set -euo pipefail
+          aws ec2 authorize-security-group-ingress \
+            --group-id "${EC2_SECURITY_GROUP_ID}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32,Description=gha-official-experiment-${{ github.run_id }}}]"
+          echo "authorized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare SSH key and known_hosts
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "${{ secrets.EC2_SSH_PRIVATE_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          printf '%s\n' "${{ secrets.EC2_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Open SSH tunnel to MLflow
+        run: |
+          set -euo pipefail
+          ssh -f -N \
+            -L 5000:127.0.0.1:5000 \
+            -o IdentitiesOnly=yes \
+            -o ExitOnForwardFailure=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -i ~/.ssh/id_ed25519 \
+            "${EC2_SSH_USER}@${EC2_HOST}"
+          sleep 2
+
+      - name: Verify MLflow reachable via tunnel
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 30); do
+            if curl -fsS \
+              -u "${MLFLOW_TRACKING_USERNAME}:${MLFLOW_TRACKING_PASSWORD}" \
+              "http://127.0.0.1:5000/" >/dev/null; then
+              echo "MLflow tunnel healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "MLflow was not reachable at http://127.0.0.1:5000"
+          exit 1
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e .; fi
+
+      - name: Validate committed experiment config path
+        run: |
+          set -euo pipefail
+          CONFIG_PATH="${LOG_TRIAGE_EXPERIMENT_CONFIG}"
+          case "${CONFIG_PATH}" in
+            config/experiments/*)
+              ;;
+            *)
+              echo "experiment_config must be under config/experiments/: ${CONFIG_PATH}"
+              exit 1
+              ;;
+          esac
+          case "${CONFIG_PATH}" in
+            *.yaml|*.yml)
+              ;;
+            *)
+              echo "experiment_config must be a YAML file: ${CONFIG_PATH}"
+              exit 1
+              ;;
+          esac
+          test -f "${CONFIG_PATH}"
+          echo "Using experiment config: ${CONFIG_PATH}"
+
+      - name: Basic lint / syntax check
+        run: python -m compileall src tests scripts
+
+      - name: Run deterministic tests
+        run: python -m pytest -v -s -m "not integration and not llm_integration"
+
+      - name: Run official experiment
+        run: python -m src.log_triage.train
+
+      - name: Validate official MLflow evidence
+        run: python scripts/validate_official_mlflow_run.py
+
+      - name: Revoke temporary SSH ingress
+        if: always() && steps.authorize_ssh.outputs.authorized == 'true'
+        run: |
+          set -euo pipefail
+          aws ec2 revoke-security-group-ingress \
+            --group-id "${EC2_SECURITY_GROUP_ID}" \
+            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32}]" \
+            || echo "Revoke returned non-zero; rule may already be absent"

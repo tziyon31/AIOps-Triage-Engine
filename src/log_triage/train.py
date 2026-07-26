@@ -74,6 +74,7 @@ from src.log_triage.experiments import (
     variant_to_dict,
 )
 from src.log_triage.features import MANUAL_FEATURE_NAMES
+from src.log_triage.mlflow_evidence import build_run_identity_tags
 from src.log_triage.promotion_evidence import (
     build_default_promotion_report_text,
     load_promotion_evidence_contract,
@@ -471,29 +472,54 @@ def log_mlflow_outputs(artifact: dict, artifact_dir: Path) -> None:
             mlflow.log_metric(key, float(value))
 
     run_owner = os.getenv("LOG_TRIAGE_RUN_OWNER", "tziyon31")
+    artifact_version = manifest.get(
+        "model_version",
+        manifest.get("version", "unknown"),
+    )
+    dataset_hash = hashes["training_data_sha256"]
+    config_hash = (
+        experiment_config.get("experiment_config_sha256")
+        or hashes.get("config_sha256")
+        or "unknown"
+    )
+
+    identity_tags = build_run_identity_tags(
+        experiment_config_path=experiment_config.get("experiment_config_path")
+        or os.getenv("LOG_TRIAGE_EXPERIMENT_CONFIG"),
+        compare_variants=os.getenv("LOG_TRIAGE_COMPARE_VARIANTS", "0"),
+    )
+    # Train-time evidence aliases required by official validation.
+    identity_tags["dataset_hash"] = dataset_hash
+    identity_tags["config_hash"] = str(config_hash)
+    identity_tags["artifact_version"] = str(artifact_version)
+    # Prefer workflow-provided git identity when present; fall back to manifest.
+    identity_tags.setdefault("git_sha", manifest["git_sha"])
+    identity_tags.setdefault("run_owner", run_owner)
+
+    mlflow.set_tags(identity_tags)
 
     mlflow.set_tags(
         {
-            "stage": "5",
+            "stage": "5.6",
             "component": "decision-engine",
-            "git_sha": manifest["git_sha"],
+            "git_sha": identity_tags.get("git_sha", manifest["git_sha"]),
             "training_config_sha256": hashes["training_config_sha256"],
             "policy_sha256": hashes["policy_sha256"],
             "config_sha256": hashes["config_sha256"],
             "training_data_sha256": hashes["training_data_sha256"],
+            "dataset_hash": dataset_hash,
+            "config_hash": str(config_hash),
             "artifact_id": manifest["artifact_id"],
             "artifact_run_id": manifest["run_id"],
-            "artifact_version": manifest.get(
-                "model_version",
-                manifest.get("version", "unknown"),
-            ),
+            "artifact_version": str(artifact_version),
             "artifact_sha256": compute_artifact_sha256_from_manifest(manifest),
             "model_sha256": hashes["model_sha256"],
             "vectorizer_sha256": hashes["vectorizer_sha256"],
             "known_actions_sha256": hashes["known_actions_sha256"],
+            # Evidence only — never select/promote from train.py.
             "candidate_status": "not_evaluated",
             "promotion_reason": "not_evaluated",
-            "run_owner": run_owner,
+            "run_owner": identity_tags.get("run_owner", run_owner),
             "promotion_evidence_contract_version": "v1",
             "quality_gate_status": "not_checked_in_train",
         }
