@@ -205,10 +205,11 @@ jobs:
             -v
 
       - name: Run promotion dry-run
+        id: dry_run
         env:
           PROMOTION_REQUEST_REASON: ${{ env.PROMOTION_REQUEST_REASON }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           EXTRA_ARGS=()
           if [ "${ALLOW_NON_CURRENT_BASELINE}" = "true" ]; then
             EXTRA_ARGS+=(--allow-non-current-baseline)
@@ -217,14 +218,25 @@ jobs:
           if [ -n "${EXPECTED_SELECTED_RUN_ID}" ]; then
             EXTRA_ARGS+=(--expected-selected-run-id "${EXPECTED_SELECTED_RUN_ID}")
           fi
+
+          set +e
           python scripts/promote.py \
             --experiment-name "${EXPERIMENT_NAME}" \
             --comparison-group-id "${COMPARISON_GROUP_ID}" \
             --baseline-run-id "${BASELINE_RUN_ID}" \
             --promotion-request-reason "${PROMOTION_REQUEST_REASON}" \
             "${EXTRA_ARGS[@]}"
+          status=$?
+          set -e
+
+          echo "exit_code=${status}" >> "$GITHUB_OUTPUT"
+          echo "Promotion dry-run exit code: ${status}"
+          # Keep this step green so diagnostics (summary + artifacts) always run.
+          # The job is failed explicitly after upload/summary if status != 0.
+          exit 0
 
       - name: Validate dry-run candidate selection report
+        if: ${{ steps.dry_run.outputs.exit_code == '0' }}
         run: |
           set -euo pipefail
           EXTRA_ARGS=()
@@ -237,7 +249,7 @@ jobs:
             "${EXTRA_ARGS[@]}"
 
       - name: Run promotion apply
-        if: ${{ env.APPLY == 'true' }}
+        if: ${{ env.APPLY == 'true' && steps.dry_run.outputs.exit_code == '0' }}
         env:
           PROMOTION_REQUEST_REASON: ${{ env.PROMOTION_REQUEST_REASON }}
         run: |
@@ -257,20 +269,61 @@ jobs:
             "${EXTRA_ARGS[@]}"
 
       - name: Validate apply candidate selection report
-        if: ${{ env.APPLY == 'true' }}
+        if: ${{ env.APPLY == 'true' && steps.dry_run.outputs.exit_code == '0' }}
         run: |
           python scripts/validate_candidate_selection_report.py \
             --report-path evidence/candidate_selection/candidate_selection_report.json \
             --expected-selected-run-id "${EXPECTED_SELECTED_RUN_ID}" \
             --expected-mode apply
 
+      - name: Append candidate selection report to summary
+        if: always()
+        run: |
+          set -euo pipefail
+          REPORT_MD="evidence/candidate_selection/candidate_selection_report.md"
+          REPORT_JSON="evidence/candidate_selection/candidate_selection_report.json"
+          {
+            echo "## Candidate Selection Report"
+            echo
+            echo "Dry-run exit code: \`${{ steps.dry_run.outputs.exit_code }}\`"
+            echo
+            if [ -f "${REPORT_MD}" ]; then
+              cat "${REPORT_MD}"
+            else
+              echo "candidate_selection_report.md was not found."
+            fi
+            echo
+            if [ -f "${REPORT_JSON}" ]; then
+              echo
+              echo "<details><summary>candidate_selection_report.json</summary>"
+              echo
+              echo '```json'
+              cat "${REPORT_JSON}"
+              echo '```'
+              echo
+              echo "</details>"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload candidate selection report artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: candidate-selection-report-${{ github.run_id }}
-          path: evidence/candidate_selection/
+          path: |
+            evidence/candidate_selection/candidate_selection_report.json
+            evidence/candidate_selection/candidate_selection_report.md
+            evidence/candidate_selection/
           if-no-files-found: warn
+
+      - name: Fail when promotion dry-run did not select a candidate
+        if: ${{ always() && steps.dry_run.outcome == 'success' && steps.dry_run.outputs.exit_code != '0' }}
+        run: |
+          set -euo pipefail
+          echo "Promotion dry-run failed with exit code ${{ steps.dry_run.outputs.exit_code }}."
+          echo "Inspect candidate_selection_report.md in the job summary / artifacts."
+          echo "Selection policy was not weakened; no MLflow mutation occurred for apply=false."
+          exit "${{ steps.dry_run.outputs.exit_code }}"
 
       - name: Revoke temporary SSH ingress
         if: always() && steps.authorize_ssh.outputs.authorized == 'true'
