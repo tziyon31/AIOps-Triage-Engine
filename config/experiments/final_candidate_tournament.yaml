@@ -1,6 +1,7 @@
 experiment_name: final_candidate_tournament
 comparison_type: candidate_tournament
 changed_variable: candidate_config
+baseline_variant_name: current_baseline_config
 
 controlled_variables:
   - raw_data

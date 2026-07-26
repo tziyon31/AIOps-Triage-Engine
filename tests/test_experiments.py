@@ -1,7 +1,10 @@
 from src.log_triage.experiments import (
     build_feature_pipeline_identity,
     build_model_family_variants,
+    build_variant_baseline_tags,
+    load_experiment_config,
     stable_json_sha256,
+    validate_baseline_variant_name,
 )
 
 
@@ -48,3 +51,69 @@ def test_feature_pipeline_identity_changes_when_vectorizer_params_change():
     )
 
     assert first.feature_pipeline_sha256 != second.feature_pipeline_sha256
+
+
+def test_model_family_yaml_declares_explicit_baseline_variant():
+    config = load_experiment_config("config/experiments/model_family.yaml")
+    assert config.baseline_variant_name == "manual_tfidf_logistic_regression"
+
+
+def test_baseline_variant_name_validation_passes_for_exact_match():
+    variants = build_model_family_variants(model_max_iter=1000, random_state=42)
+    errors = validate_baseline_variant_name(
+        baseline_variant_name="manual_tfidf_logistic_regression",
+        variants=variants,
+    )
+    assert errors == []
+
+
+def test_baseline_variant_name_validation_fails_when_missing_from_variants():
+    variants = build_model_family_variants(model_max_iter=1000, random_state=42)
+    errors = validate_baseline_variant_name(
+        baseline_variant_name="does_not_exist",
+        variants=variants,
+    )
+    assert errors
+    assert "must match exactly one variant_name" in errors[0]
+
+
+def test_baseline_variant_name_required_when_multiple_variants():
+    variants = build_model_family_variants(model_max_iter=1000, random_state=42)
+    errors = validate_baseline_variant_name(
+        baseline_variant_name=None,
+        variants=variants,
+    )
+    assert errors
+    assert "required when the experiment defines more than one variant" in errors[0]
+
+
+def test_build_variant_baseline_tags_for_baseline_and_candidate():
+    baseline_tags = build_variant_baseline_tags(
+        variant_name="manual_tfidf_logistic_regression",
+        baseline_variant_name="manual_tfidf_logistic_regression",
+    )
+    candidate_tags = build_variant_baseline_tags(
+        variant_name="manual_tfidf_sgd_log_loss",
+        baseline_variant_name="manual_tfidf_logistic_regression",
+    )
+
+    assert baseline_tags == {
+        "baseline": "true",
+        "variant_role": "baseline",
+        "baseline_variant_name": "manual_tfidf_logistic_regression",
+    }
+    assert candidate_tags == {
+        "baseline": "false",
+        "variant_role": "candidate",
+        "baseline_variant_name": "manual_tfidf_logistic_regression",
+    }
+
+
+def test_build_variant_baseline_tags_none_without_config():
+    assert (
+        build_variant_baseline_tags(
+            variant_name="manual_tfidf_logistic_regression",
+            baseline_variant_name=None,
+        )
+        is None
+    )

@@ -140,6 +140,14 @@ def normalize_run(row: pd.Series) -> dict[str, Any]:
         ),
         "vectorizer_name": get_run_value(row, "tags", "vectorizer_name", "unknown"),
         "model_family": get_run_value(row, "tags", "model_family", "unknown"),
+        "baseline": get_run_value(row, "tags", "baseline", ""),
+        "variant_role": get_run_value(row, "tags", "variant_role", ""),
+        "baseline_variant_name": get_run_value(
+            row,
+            "tags",
+            "baseline_variant_name",
+            "",
+        ),
         "policy_sha256": get_run_value(row, "tags", "policy_sha256", "unknown"),
         "training_data_sha256": get_run_value(
             row,

@@ -9,7 +9,7 @@ from scripts.build_promotion_dispatch_payload import (
     SCHEMA_VERSION,
     build_promotion_dispatch_payload,
     infer_baseline_run_id,
-    is_baseline_like_run,
+    is_explicit_baseline_run,
 )
 from scripts.parse_promotion_request_json import (
     enforce_apply_rules,
@@ -18,24 +18,28 @@ from scripts.parse_promotion_request_json import (
 )
 
 
-def test_is_baseline_like_run_matches_logistic_regression_variant():
+def test_explicit_baseline_tag_is_required():
     run = {
         "run_id": "b1",
         "tags": {
             "variant_name": "manual_tfidf_logistic_regression",
             "model_family": "LogisticRegression",
+            "experiment_name": "model_family_baseline",
+            "baseline": "true",
+            "variant_role": "baseline",
         },
     }
-    assert is_baseline_like_run(run) is True
+    assert is_explicit_baseline_run(run) is True
 
 
-def test_infer_baseline_run_id_requires_exactly_one_match():
+def test_experiment_name_containing_baseline_is_not_enough():
     runs = [
         {
             "run_id": "b1",
             "tags": {
                 "variant_name": "manual_tfidf_logistic_regression",
                 "model_family": "LogisticRegression",
+                "experiment_name": "model_family_baseline",
             },
         },
         {
@@ -43,6 +47,34 @@ def test_infer_baseline_run_id_requires_exactly_one_match():
             "tags": {
                 "variant_name": "manual_tfidf_sgd_log_loss",
                 "model_family": "SGDClassifier",
+                "experiment_name": "model_family_baseline",
+            },
+        },
+    ]
+    baseline_id, warnings = infer_baseline_run_id(runs)
+    assert baseline_id == ""
+    assert warnings
+    assert "no run tagged baseline=true" in warnings[0]
+
+
+def test_infer_baseline_run_id_uses_explicit_baseline_tag():
+    runs = [
+        {
+            "run_id": "b1",
+            "tags": {
+                "variant_name": "manual_tfidf_logistic_regression",
+                "experiment_name": "model_family_baseline",
+                "baseline": "true",
+                "variant_role": "baseline",
+            },
+        },
+        {
+            "run_id": "c1",
+            "tags": {
+                "variant_name": "manual_tfidf_sgd_log_loss",
+                "experiment_name": "model_family_baseline",
+                "baseline": "false",
+                "variant_role": "candidate",
             },
         },
     ]
@@ -51,21 +83,21 @@ def test_infer_baseline_run_id_requires_exactly_one_match():
     assert warnings == []
 
 
-def test_infer_baseline_run_id_warns_when_ambiguous():
+def test_infer_baseline_run_id_warns_when_multiple_explicit_baselines():
     runs = [
         {
             "run_id": "b1",
-            "tags": {"variant_name": "manual_tfidf_logistic_regression"},
+            "tags": {"baseline": "true", "variant_role": "baseline"},
         },
         {
             "run_id": "b2",
-            "tags": {"model_family": "LogisticRegression"},
+            "tags": {"baseline": "true", "variant_role": "baseline"},
         },
     ]
     baseline_id, warnings = infer_baseline_run_id(runs)
     assert baseline_id == ""
     assert warnings
-    assert "could not be inferred safely" in warnings[0]
+    assert "ambiguous" in warnings[0]
 
 
 def test_build_promotion_dispatch_payload_shape():
