@@ -394,7 +394,12 @@ def validate_experiment_config(
         variant_max_iter = variant.model_params.get("model_max_iter")
 
         if (
-            changed_variable not in {"model_max_iter", "max_iter"}
+            changed_variable
+            not in {
+                "model_max_iter",
+                "max_iter",
+                "training_algorithm_profile",
+            }
             and variant_max_iter != expected_model_max_iter
         ):
             errors.append(

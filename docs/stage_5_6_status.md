@@ -170,6 +170,15 @@ Key controls:
 - `scripts/validate_candidate_selection_report.py` gates dry-run and apply reports
 - human `promotion_request_reason` does not overwrite policy `promotion_reason`
 
+Verified Module #11 evidence so far:
+
+- rejection path verified (`no_candidate_selected` when challenger is weaker than baseline)
+- dry-run preview can succeed without MLflow mutation
+- controlled happy-path fixture added: `config/experiments/promotion_happy_path.yaml`
+- happy-path is for workflow verification only (weak baseline by design)
+- dry-run can select a candidate from that fixture
+- `apply=true` remains explicit and guarded
+
 Docs: `docs/controlled_candidate_promotion.md`
 
 ---

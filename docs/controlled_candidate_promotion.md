@@ -77,6 +77,41 @@ promotion_dispatch_payload.json
 Payload warnings mean broken/missing experiment metadata
 (for example no run tagged `baseline=true`), not a normal happy-path step.
 
+## Controlled happy-path fixture
+
+Use this experiment config only to verify Module #11 workflow mechanics:
+
+```text
+config/experiments/promotion_happy_path.yaml
+```
+
+What it does:
+
+- Declares an intentionally weak baseline: `weak_sgd_log_loss`
+- Provides two stronger LogisticRegression candidates
+- Lets Official Experiment + promotion dispatch produce:
+  - `baseline_run_id`
+  - `recommended_selected_run_id`
+  - `apply=false` template payload
+
+What it does **not** mean:
+
+- It does **not** claim the selected candidate is production-ready
+- It does **not** claim real-world superiority beyond this controlled fixture
+- `apply=true` only mutates MLflow candidate tags (`current_candidate`, lifecycle tags, `promotion_report.md`)
+- It does **not** deploy, serve, or change runtime traffic
+
+Recommended dispatch:
+
+```text
+Official Experiment
+  experiment_config: config/experiments/promotion_happy_path.yaml
+  compare_variants: 1
+  validation_profile: targeted
+```
+
+Then paste the resulting `promotion_dispatch_payload.json` into Controlled Candidate Promotion for dry-run, and only later set `apply=true` if the selected run matches intent.
+
 ## Workflow
 
 Workflow name: **Controlled Candidate Promotion**

@@ -1,0 +1,49 @@
+# Controlled promotion workflow verification fixture.
+# Intentionally uses a weak baseline so candidate selection can succeed.
+# This does NOT claim production superiority of any promoted candidate.
+experiment_name: promotion_happy_path_controlled_fixture
+comparison_type: promotion_workflow_happy_path_fixture
+changed_variable: training_algorithm_profile
+baseline_variant_name: weak_sgd_log_loss
+
+controlled_variables:
+  - raw_data
+  - train_split
+  - test_split
+  - feature_pipeline
+  - policy
+  - evaluation_code
+
+feature_pipeline:
+  feature_pipeline_name: manual_features_plus_tfidf
+  vectorizer_name: TfidfVectorizer
+  vectorizer_params:
+    max_features: null
+    ngram_range: [1, 1]
+
+variants:
+  - variant_name: weak_sgd_log_loss
+    variant_type: model_family
+    model_family: SGDClassifier
+    model_params:
+      model_family: SGDClassifier
+      loss: log_loss
+      model_max_iter: 1000
+      random_state: 42
+      tol: 0.001
+
+  - variant_name: good_logistic_regression_1000
+    variant_type: model_family
+    model_family: LogisticRegression
+    model_params:
+      model_family: LogisticRegression
+      model_max_iter: 1000
+      random_state: 42
+
+  - variant_name: good_logistic_regression_2000
+    variant_type: model_family
+    model_family: LogisticRegression
+    model_params:
+      model_family: LogisticRegression
+      model_max_iter: 2000
+      random_state: 42
