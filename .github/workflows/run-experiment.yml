@@ -17,6 +17,14 @@ on:
         description: Human-readable reason for this official experiment run
         required: true
         type: string
+      validation_profile:
+        description: Validation profile before running official experiment
+        required: true
+        default: targeted
+        type: choice
+        options:
+          - targeted
+          - full
 
 permissions:
   id-token: write
@@ -218,9 +226,17 @@ jobs:
           test -f "${CONFIG_PATH}"
           echo "Using experiment config: ${CONFIG_PATH}"
 
+      - name: Record validation profile
+        run: |
+          set -euo pipefail
+          echo "Validation profile: ${{ inputs.validation_profile }}"
+          echo "Validation profile: \`${{ inputs.validation_profile }}\`" >> "$GITHUB_STEP_SUMMARY"
+
       # Local artifact for deterministic contract tests only (e.g. predict.py).
       # This step must NOT write remote MLflow evidence and must NOT be official.
+      # Skipped for validation_profile=targeted (full suite already covered by CI/PR).
       - name: Prepare local artifact for deterministic tests
+        if: ${{ inputs.validation_profile == 'full' }}
         env:
           LOG_TRIAGE_DISABLE_LLM: "1"
           LOG_TRIAGE_DISABLE_MLFLOW: "1"
@@ -233,7 +249,8 @@ jobs:
       - name: Basic lint / syntax check
         run: python -m compileall src tests scripts
 
-      - name: Run deterministic tests
+      - name: Run full deterministic tests
+        if: ${{ inputs.validation_profile == 'full' }}
         env:
           LOG_TRIAGE_DISABLE_LLM: "1"
           LOG_TRIAGE_DISABLE_MLFLOW: "1"
@@ -241,6 +258,23 @@ jobs:
           LOG_TRIAGE_RUN_SOURCE: "local_test"
           LOG_TRIAGE_COMPARE_VARIANTS: "0"
         run: python -m pytest -v -s -m "not integration and not llm_integration"
+
+      - name: Run targeted validation tests
+        if: ${{ inputs.validation_profile == 'targeted' }}
+        env:
+          LOG_TRIAGE_DISABLE_LLM: "1"
+          LOG_TRIAGE_DISABLE_MLFLOW: "1"
+          LOG_TRIAGE_OFFICIAL_RUN: "false"
+          LOG_TRIAGE_RUN_SOURCE: "local_test"
+          LOG_TRIAGE_COMPARE_VARIANTS: "0"
+        run: |
+          python -m pytest \
+            tests/test_experiment_config.py \
+            tests/test_experiments.py \
+            tests/test_mlflow_evidence.py \
+            tests/test_compare_runs.py \
+            tests/test_promotion_dispatch_payload.py \
+            -v
 
       # Official evidence run: remote MLflow enabled, official=true.
       - name: Run official experiment
