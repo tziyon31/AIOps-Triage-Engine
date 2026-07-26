@@ -25,10 +25,10 @@ Non-goals for this stage (do not implement here):
 
 Remote MLflow infrastructure smoke is verified as non-official exploratory evidence.
 
-Module #10 official experiment writer is implemented.
+Module #10 official experiment writer is implemented and live-verified.
 
-Module #11 controlled candidate promotion workflow is **implemented in-repo**:
-dry-run default, explicit apply, expected-run validation, and actor/workflow/reason traceability.
+Module #11 controlled candidate promotion workflow is **complete and live-verified**:
+Official Experiment → promotion dispatch payload → dry-run selection → explicit `apply=true` MLflow candidate-lifecycle mutation.
 
 Module #11 promotion means MLflow candidate-status mutation only.
 It is **not** production deployment.
@@ -62,8 +62,8 @@ S3 stores artifacts.
 | #7 | S3 artifact destination under `mlflow/` | **done** | server-side destination |
 | #8 | Artifact proxy (`mlflow-artifacts:/` + `--serve-artifacts`) | **done** | verified by smoke |
 | #9 | IAM Role S3 access (no AWS keys in env file) | **done** | keys must not live in `mlflow.env` |
-| #10 | GitHub Actions official experiment writer | **done** | `run-experiment.yml` + OIDC SSH tunnel + `mlflow_evidence.py` + official validator |
-| #11 | Controlled candidate promotion workflow | **done** | `promote-candidate.yml` + expected-run validation + promotion metadata; not deployment |
+| #10 | GitHub Actions official experiment writer | **done** | live-verified; OIDC SSH tunnel + official validator |
+| #11 | Controlled candidate promotion workflow | **done** | live-verified end-to-end; MLflow candidate mutation only, not deployment |
 | #12 | Hardening: HTTPS, retention, connection limits, GitOps image-tag check | **partial** | HTTP deferred; Aiven connection limit known; GitOps-lite works but stale-image skip needs hardening |
 
 Status legend:
@@ -88,8 +88,8 @@ Status legend:
 | Artifact proxy | verified |
 | Basic Auth + persistent auth DB | verified |
 | Non-official smoke run | verified |
-| Official CI evidence writer | implemented (Module #10) |
-| Controlled promotion workflow | implemented (Module #11) |
+| Official CI evidence writer | **verified** (Module #10) |
+| Controlled promotion workflow | **verified** (Module #11) |
 | Stage complete | **no** |
 
 ### Anchor smoke run (non-official)
@@ -112,8 +112,8 @@ Details: `docs/remote_mlflow_verification_report.md`
 | Class | Current state |
 |---|---|
 | Local exploratory smoke | Exists and verified |
-| Official GitHub Actions experiment | Implemented (Module #10) |
-| Official controlled promotion apply | Implemented (Module #11); MLflow candidate mutation only |
+| Official GitHub Actions experiment | Live-verified (Module #10) |
+| Official controlled promotion apply | Live-verified (Module #11); MLflow candidate mutation only |
 
 Do not treat laptop smoke runs as promotion source of truth.
 A passing official experiment is **evidence only**, not promotion.
@@ -149,6 +149,8 @@ Constraints:
 
 ## Module #11 notes
 
+**Status: Complete**
+
 Promotion in Module #11 means:
 
 ```text
@@ -159,7 +161,7 @@ candidate selection
   -> actor / workflow / reason metadata
 ```
 
-Not FastAPI. Not Kubernetes. Not runtime traffic.
+Not FastAPI. Not Kubernetes. Not runtime traffic. Not deployment.
 
 Key controls:
 
@@ -170,14 +172,24 @@ Key controls:
 - `scripts/validate_candidate_selection_report.py` gates dry-run and apply reports
 - human `promotion_request_reason` does not overwrite policy `promotion_reason`
 
-Verified Module #11 evidence so far:
+### Live verification evidence
 
-- rejection path verified (`no_candidate_selected` when challenger is weaker than baseline)
+| Check | Result |
+|---|---|
+| Official Experiment #11 (`targeted` validation) | succeeded |
+| Promotion dispatch payload includes `baseline_run_id` + `recommended_selected_run_id` | verified |
+| Controlled Candidate Promotion dry-run selected `good_logistic_regression_1000` | verified |
+| `apply=true` wrote MLflow candidate lifecycle tags | verified |
+| Selected run became `current_candidate` | verified |
+| Non-selected good candidate became `eligible` | verified |
+| Weak baseline was not mutated | verified |
+| Deployment / runtime traffic | **none** |
+
+Also previously verified:
+
+- rejection path (`no_candidate_selected` when challenger is weaker than baseline)
 - dry-run preview can succeed without MLflow mutation
-- controlled happy-path fixture added: `config/experiments/promotion_happy_path.yaml`
-- happy-path is for workflow verification only (weak baseline by design)
-- dry-run can select a candidate from that fixture
-- `apply=true` remains explicit and guarded
+- controlled happy-path fixture: `config/experiments/promotion_happy_path.yaml`
 
 Docs: `docs/controlled_candidate_promotion.md`
 
@@ -191,7 +203,7 @@ Docs: `docs/controlled_candidate_promotion.md`
 4. Experiments created before proxy mode keep `s3://` artifact roots forever.
 5. No enterprise RBAC yet; Basic Auth only.
 6. AI-assisted PR quality gate is a human review contract; it does not automatically detect AI-generated code.
-7. Module #11 is implemented, but Stage 5.6 still needs Module #12 hardening/backup/mentor review before stage completion.
+7. Module #11 is complete and live-verified; Stage 5.6 still needs Module #12 hardening/backup/mentor review before stage completion.
 8. Module #10/#11 workflows require repository secrets/OIDC role wiring for live dispatch.
 
 ---
@@ -213,7 +225,6 @@ A failed meaningful gate still blocks merge.
 Recommended order:
 
 1. **Module #12** remaining hardening — HTTPS, retention policy enforcement, GitOps image-tag equality check, Postgres connection hygiene, backup/mentor review
-2. Live dispatch validation of Module #11 dry-run then apply against remote MLflow
 
 ---
 
