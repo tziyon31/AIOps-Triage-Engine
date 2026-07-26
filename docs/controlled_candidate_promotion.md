@@ -112,6 +112,19 @@ Official Experiment
 
 Then paste the resulting `promotion_dispatch_payload.json` into Controlled Candidate Promotion for dry-run, and only later set `apply=true` if the selected run matches intent.
 
+### Live happy-path verification
+
+Module #11 happy-path was live-verified:
+
+- Official Experiment #11 succeeded with `validation_profile=targeted`
+- promotion dispatch payload included `baseline_run_id` and `recommended_selected_run_id`
+- Controlled Candidate Promotion dry-run selected `good_logistic_regression_1000`
+- `apply=true` wrote MLflow candidate lifecycle tags
+- selected run became `current_candidate`
+- non-selected good candidate became `eligible`
+- weak baseline was not mutated
+- no deployment occurred
+
 ## Workflow
 
 Workflow name: **Controlled Candidate Promotion**
