@@ -117,3 +117,51 @@ def test_build_variant_baseline_tags_none_without_config():
         )
         is None
     )
+
+
+def test_promotion_happy_path_yaml_loads_and_validates():
+    config = load_experiment_config(
+        "config/experiments/promotion_happy_path.yaml"
+    )
+    assert config.experiment_name == "promotion_happy_path_controlled_fixture"
+    assert config.baseline_variant_name == "weak_sgd_log_loss"
+    assert [variant.variant_name for variant in config.variants] == [
+        "weak_sgd_log_loss",
+        "good_logistic_regression_1000",
+        "good_logistic_regression_2000",
+    ]
+
+    from src.log_triage.config import load_training_config
+    from src.log_triage.experiments import validate_experiment_config
+
+    errors = validate_experiment_config(
+        experiment_config=config,
+        training_config=load_training_config(),
+    )
+    assert errors == []
+
+
+def test_promotion_happy_path_baseline_and_candidate_tags():
+    config = load_experiment_config(
+        "config/experiments/promotion_happy_path.yaml"
+    )
+
+    baseline_tags = build_variant_baseline_tags(
+        variant_name="weak_sgd_log_loss",
+        baseline_variant_name=config.baseline_variant_name,
+    )
+    candidate_tags = build_variant_baseline_tags(
+        variant_name="good_logistic_regression_1000",
+        baseline_variant_name=config.baseline_variant_name,
+    )
+
+    assert baseline_tags == {
+        "baseline": "true",
+        "variant_role": "baseline",
+        "baseline_variant_name": "weak_sgd_log_loss",
+    }
+    assert candidate_tags == {
+        "baseline": "false",
+        "variant_role": "candidate",
+        "baseline_variant_name": "weak_sgd_log_loss",
+    }

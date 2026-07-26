@@ -100,6 +100,61 @@ def test_infer_baseline_run_id_warns_when_multiple_explicit_baselines():
     assert "ambiguous" in warnings[0]
 
 
+def test_happy_path_fixture_baseline_is_weak_sgd_not_experiment_name_heuristic():
+    runs = [
+        {
+            "run_id": "weak",
+            "tags": {
+                "variant_name": "weak_sgd_log_loss",
+                "experiment_name": "promotion_happy_path_controlled_fixture",
+                "model_family": "SGDClassifier",
+                "baseline": "true",
+                "variant_role": "baseline",
+            },
+        },
+        {
+            "run_id": "good-a",
+            "tags": {
+                "variant_name": "good_logistic_regression_1000",
+                "experiment_name": "promotion_happy_path_controlled_fixture",
+                "model_family": "LogisticRegression",
+                "baseline": "false",
+                "variant_role": "candidate",
+            },
+        },
+        {
+            "run_id": "good-b",
+            "tags": {
+                "variant_name": "good_logistic_regression_2000",
+                "experiment_name": "promotion_happy_path_controlled_fixture",
+                "model_family": "LogisticRegression",
+                "baseline": "false",
+                "variant_role": "candidate",
+            },
+        },
+    ]
+    baseline_id, warnings = infer_baseline_run_id(runs)
+    assert baseline_id == "weak"
+    assert warnings == []
+
+    payload = build_promotion_dispatch_payload(
+        experiment_name="aiops-triage/stage-5-6/official-experiments",
+        comparison_group_id="promotion-happy-path-group",
+        baseline_run_id=baseline_id,
+        recommended_selected_run_id="good-a",
+        promotion_request_reason="happy-path fixture dry-run",
+        warnings=[],
+        source_workflow="Official Experiment",
+        source_workflow_run_id="123",
+        source_git_sha="abc",
+        created_by="operator",
+    )
+    assert payload["baseline_run_id"] == "weak"
+    assert payload["recommended_selected_run_id"] == "good-a"
+    assert payload["apply"] == "false"
+    assert payload["warnings"] == []
+
+
 def test_build_promotion_dispatch_payload_shape():
     payload = build_promotion_dispatch_payload(
         experiment_name="aiops-triage/stage-5-6/official-experiments",
