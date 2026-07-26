@@ -44,6 +44,27 @@ Official `--apply` for Stage 5.6 is intended to run through:
 Local dry-run remains useful for exploration.
 Local `--apply` is not the official promotion path.
 
+## Recommended operator flow (Promotion Dispatch Payload)
+
+1. Dispatch **Official Experiment** with a comparison config, for example:
+   - `experiment_config`: `config/experiments/model_family.yaml`
+   - `compare_variants`: `1`
+2. After validation, the workflow builds `promotion_dispatch_payload.json`.
+3. Copy that JSON from the job summary or downloaded artifact.
+4. Dispatch **Controlled Candidate Promotion** and paste the JSON into `promotion_request_json`.
+5. Keep `apply=false` for the first dry-run preview.
+6. Review the candidate selection report.
+7. Only then dispatch again with `apply=true` (update the JSON `apply` field, or use individual inputs carefully).
+
+Important:
+
+```text
+promotion_dispatch_payload.json
+  = promotion request template
+  ≠ approval
+  ≠ automatic apply
+```
+
 ## Workflow
 
 Workflow name: **Controlled Candidate Promotion**
@@ -71,43 +92,72 @@ Constraints:
 
 | Input | Required | Default | Notes |
 |---|---|---|---|
-| `experiment_name` | yes | `aiops-triage/stage-5-6/official-experiments` | MLflow experiment |
-| `comparison_group_id` | yes | — | comparison group to evaluate |
-| `baseline_run_id` | yes | — | baseline for guard + delta checks |
-| `expected_selected_run_id` | yes | — | workflow fails if promote selects another run |
-| `apply` | yes | `false` | explicit apply switch |
-| `promotion_request_reason` | yes | — | human request reason |
-| `allow_non_current_baseline` | yes | `false` | baseline override switch |
-| `baseline_override_reason` | no | — | required when override is true |
+| `promotion_request_json` | no | empty | `promotion_dispatch_payload.v1` JSON; **wins** when provided |
+| `experiment_name` | fallback | `aiops-triage/stage-5-6/official-experiments` | used only when JSON is empty |
+| `comparison_group_id` | fallback | — | used only when JSON is empty |
+| `baseline_run_id` | fallback | — | used only when JSON is empty |
+| `expected_selected_run_id` | fallback | — | optional for dry-run; required for `apply=true` |
+| `apply` | fallback | `false` | ignored when JSON is provided (JSON wins) |
+| `promotion_request_reason` | fallback | — | used only when JSON is empty |
+| `allow_non_current_baseline` | fallback | `false` | used only when JSON is empty |
+| `baseline_override_reason` | fallback | — | required when override is true |
+
+Consistent conflict behavior:
+
+- If `promotion_request_json` is non-empty → JSON is the source of truth.
+- Individual fields are ignored as fallbacks.
+- If JSON is empty → individual fields are required as before.
 
 ## Dry-run is default
 
-`apply` defaults to `"false"`.
+`apply` defaults to `"false"` in both the payload template and the workflow.
 
 Every workflow run:
 
 1. always executes promotion **dry-run**
 2. validates the dry-run report
-3. only if `apply == "true"`, runs `--apply`
+3. only if resolved `apply == "true"`, runs `--apply`
 4. validates the apply report
 
 This keeps accidental mutation hard.
 
 ## Expected selected run id
 
-The workflow always receives `expected_selected_run_id`.
+- `apply=false`: `recommended_selected_run_id` / `expected_selected_run_id` may be omitted.
+- `apply=true`: selected run id is required and must match `selected_candidate.run_id`.
 
-If `promote.py` selects a different run, the job fails.
-
-This prevents “silent surprise selection” during official apply.
-
-`scripts/promote.py` also accepts:
+`scripts/promote.py` accepts:
 
 ```bash
 --expected-selected-run-id <run_id>
 ```
 
-and exits non-zero on mismatch.
+and exits non-zero on mismatch when provided.
+
+## Promotion dispatch payload schema
+
+Built by `scripts/build_promotion_dispatch_payload.py` after Official Experiment comparison runs.
+
+```json
+{
+  "schema_version": "promotion_dispatch_payload.v1",
+  "experiment_name": "...",
+  "comparison_group_id": "...",
+  "baseline_run_id": "...",
+  "recommended_selected_run_id": "...",
+  "apply": "false",
+  "promotion_request_reason": "...",
+  "allow_non_current_baseline": "false",
+  "baseline_override_reason": "",
+  "source_workflow": "Official Experiment",
+  "source_workflow_run_id": "...",
+  "source_git_sha": "...",
+  "created_by": "...",
+  "warnings": []
+}
+```
+
+Parsing / validation: `scripts/parse_promotion_request_json.py`
 
 ## Traceability metadata
 
@@ -149,15 +199,15 @@ Important:
 - `comparison_contract.status == valid`
 - `baseline_guard.status` is not `failed`
 - `selected_candidate` exists
-- `selected_candidate.run_id == expected_selected_run_id`
+- if expected run id is provided (required for apply): `selected_candidate.run_id` matches
 - promotion request reason + actor/workflow metadata exist
 
 ## Operator sequence
 
-1. Identify a valid comparison group and intended candidate run id.
-2. Dispatch **Controlled Candidate Promotion** with `apply=false`.
-3. Review dry-run report artifact under `evidence/candidate_selection/`.
-4. If the selected run matches intent, dispatch again with `apply=true` and the same ids/reason.
+1. Run Official Experiment with `compare_variants=1`.
+2. Copy `promotion_dispatch_payload.json` into Controlled Candidate Promotion.
+3. Dry-run (`apply=false`) and review the report artifact.
+4. If the selected run matches intent, re-dispatch with `apply=true` and the same ids/reason.
 5. Confirm MLflow tags and uploaded report artifacts.
 
 ## Related documents

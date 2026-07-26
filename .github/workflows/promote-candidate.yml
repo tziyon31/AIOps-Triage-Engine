@@ -3,38 +3,42 @@ name: Controlled Candidate Promotion
 on:
   workflow_dispatch:
     inputs:
+      promotion_request_json:
+        description: Optional promotion_dispatch_payload.v1 JSON (wins over individual fields when provided)
+        required: false
+        type: string
       experiment_name:
-        description: MLflow experiment containing the comparison group
-        required: true
+        description: MLflow experiment containing the comparison group (fallback if JSON empty)
+        required: false
         default: aiops-triage/stage-5-6/official-experiments
         type: string
       comparison_group_id:
-        description: comparison_group_id to evaluate
-        required: true
+        description: comparison_group_id to evaluate (fallback if JSON empty)
+        required: false
         type: string
       baseline_run_id:
-        description: Baseline MLflow run id
-        required: true
+        description: Baseline MLflow run id (fallback if JSON empty)
+        required: false
         type: string
       expected_selected_run_id:
-        description: Expected selected candidate run id (workflow fails on mismatch)
-        required: true
+        description: Expected selected candidate run id (required for apply=true; optional for dry-run)
+        required: false
         type: string
       apply:
-        description: Explicit apply switch. Default is dry-run only.
-        required: true
+        description: Explicit apply switch. Default is dry-run only. Ignored when JSON is provided (JSON wins).
+        required: false
         default: "false"
         type: choice
         options:
           - "false"
           - "true"
       promotion_request_reason:
-        description: Human reason for this promotion request
-        required: true
+        description: Human reason for this promotion request (fallback if JSON empty)
+        required: false
         type: string
       allow_non_current_baseline:
-        description: Allow baseline that does not match current candidate
-        required: true
+        description: Allow baseline that does not match current candidate (fallback if JSON empty)
+        required: false
         default: "false"
         type: choice
         options:
@@ -62,7 +66,6 @@ jobs:
       PROMOTION_WORKFLOW_NAME: ${{ github.workflow }}
       PROMOTION_REPOSITORY: ${{ github.repository }}
       PROMOTION_GIT_SHA: ${{ github.sha }}
-      PROMOTION_REQUEST_REASON: ${{ inputs.promotion_request_reason }}
       AWS_REGION: ${{ secrets.AWS_REGION }}
       EC2_HOST: ${{ secrets.EC2_HOST }}
       EC2_SSH_USER: ${{ secrets.EC2_SSH_USER }}
@@ -71,6 +74,46 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: |
+            requirements.txt
+            pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e .; fi
+
+      - name: Resolve promotion request
+        env:
+          PROMOTION_REQUEST_JSON: ${{ inputs.promotion_request_json }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          Path("/tmp/promotion_request.json").write_text(
+              os.environ.get("PROMOTION_REQUEST_JSON", ""),
+              encoding="utf-8",
+          )
+          PY
+          python scripts/parse_promotion_request_json.py \
+            --json-path /tmp/promotion_request.json \
+            --fallback-experiment-name "${{ inputs.experiment_name }}" \
+            --fallback-comparison-group-id "${{ inputs.comparison_group_id }}" \
+            --fallback-baseline-run-id "${{ inputs.baseline_run_id }}" \
+            --fallback-expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
+            --fallback-apply "${{ inputs.apply }}" \
+            --fallback-promotion-request-reason "${{ inputs.promotion_request_reason }}" \
+            --fallback-allow-non-current-baseline "${{ inputs.allow_non_current_baseline }}" \
+            --fallback-baseline-override-reason "${{ inputs.baseline_override_reason }}" \
+            --github-env-path "$GITHUB_ENV"
 
       - name: Configure AWS credentials (OIDC)
         uses: aws-actions/configure-aws-credentials@v4
@@ -82,13 +125,18 @@ jobs:
         id: runner_ip
         run: |
           set -euo pipefail
-          IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
-          if [ -z "${IP}" ]; then
+          RUNNER_IP="$(curl -fsS https://checkip.amazonaws.com | tr -d '[:space:]')"
+          if [ -z "${RUNNER_IP}" ]; then
             echo "Failed to resolve runner public IP"
             exit 1
           fi
-          echo "ipv4=${IP}" >> "$GITHUB_OUTPUT"
-          echo "Runner public IP: ${IP}"
+          if ! [[ "${RUNNER_IP}" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Runner public IP is not IPv4: ${RUNNER_IP}"
+            exit 1
+          fi
+          echo "ipv4=${RUNNER_IP}" >> "$GITHUB_OUTPUT"
+          echo "RUNNER_IP=${RUNNER_IP}" >> "$GITHUB_ENV"
+          echo "Runner IP: ${RUNNER_IP}"
 
       - name: Authorize temporary SSH ingress
         id: authorize_ssh
@@ -96,7 +144,9 @@ jobs:
           set -euo pipefail
           aws ec2 authorize-security-group-ingress \
             --group-id "${EC2_SECURITY_GROUP_ID}" \
-            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32,Description=gha-controlled-promotion-${{ github.run_id }}}]"
+            --protocol tcp \
+            --port 22 \
+            --cidr "${RUNNER_IP}/32"
           echo "authorized=true" >> "$GITHUB_OUTPUT"
 
       - name: Prepare SSH key and known_hosts
@@ -118,6 +168,8 @@ jobs:
             -o ExitOnForwardFailure=yes \
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile=~/.ssh/known_hosts \
+            -o ServerAliveInterval=30 \
+            -o ServerAliveCountMax=3 \
             -i ~/.ssh/id_ed25519 \
             "${EC2_SSH_USER}@${EC2_HOST}"
           sleep 2
@@ -137,31 +189,6 @@ jobs:
           echo "MLflow was not reachable at http://127.0.0.1:5000"
           exit 1
 
-      - name: Set up Python 3.12
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-          cache-dependency-path: |
-            requirements.txt
-            pyproject.toml
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
-          if [ -f pyproject.toml ]; then pip install -e .; fi
-
-      - name: Validate baseline override inputs
-        run: |
-          set -euo pipefail
-          if [ "${{ inputs.allow_non_current_baseline }}" = "true" ]; then
-            if [ -z "${{ inputs.baseline_override_reason }}" ]; then
-              echo "baseline_override_reason is required when allow_non_current_baseline=true"
-              exit 1
-            fi
-          fi
-
       - name: Basic lint / syntax check
         run: python -m compileall src tests scripts
 
@@ -174,55 +201,67 @@ jobs:
             tests/test_promote.py \
             tests/test_promotion_evidence.py \
             tests/test_candidate_selection_report_validation.py \
+            tests/test_promotion_dispatch_payload.py \
             -v
 
       - name: Run promotion dry-run
+        env:
+          PROMOTION_REQUEST_REASON: ${{ env.PROMOTION_REQUEST_REASON }}
         run: |
           set -euo pipefail
           EXTRA_ARGS=()
-          if [ "${{ inputs.allow_non_current_baseline }}" = "true" ]; then
+          if [ "${ALLOW_NON_CURRENT_BASELINE}" = "true" ]; then
             EXTRA_ARGS+=(--allow-non-current-baseline)
-            EXTRA_ARGS+=(--baseline-override-reason "${{ inputs.baseline_override_reason }}")
+            EXTRA_ARGS+=(--baseline-override-reason "${BASELINE_OVERRIDE_REASON}")
+          fi
+          if [ -n "${EXPECTED_SELECTED_RUN_ID}" ]; then
+            EXTRA_ARGS+=(--expected-selected-run-id "${EXPECTED_SELECTED_RUN_ID}")
           fi
           python scripts/promote.py \
-            --experiment-name "${{ inputs.experiment_name }}" \
-            --comparison-group-id "${{ inputs.comparison_group_id }}" \
-            --baseline-run-id "${{ inputs.baseline_run_id }}" \
-            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
-            --promotion-request-reason "${{ inputs.promotion_request_reason }}" \
+            --experiment-name "${EXPERIMENT_NAME}" \
+            --comparison-group-id "${COMPARISON_GROUP_ID}" \
+            --baseline-run-id "${BASELINE_RUN_ID}" \
+            --promotion-request-reason "${PROMOTION_REQUEST_REASON}" \
             "${EXTRA_ARGS[@]}"
 
       - name: Validate dry-run candidate selection report
         run: |
+          set -euo pipefail
+          EXTRA_ARGS=()
+          if [ -n "${EXPECTED_SELECTED_RUN_ID}" ]; then
+            EXTRA_ARGS+=(--expected-selected-run-id "${EXPECTED_SELECTED_RUN_ID}")
+          fi
           python scripts/validate_candidate_selection_report.py \
             --report-path evidence/candidate_selection/candidate_selection_report.json \
-            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
-            --expected-mode dry_run
+            --expected-mode dry_run \
+            "${EXTRA_ARGS[@]}"
 
       - name: Run promotion apply
-        if: ${{ inputs.apply == 'true' }}
+        if: ${{ env.APPLY == 'true' }}
+        env:
+          PROMOTION_REQUEST_REASON: ${{ env.PROMOTION_REQUEST_REASON }}
         run: |
           set -euo pipefail
           EXTRA_ARGS=()
-          if [ "${{ inputs.allow_non_current_baseline }}" = "true" ]; then
+          if [ "${ALLOW_NON_CURRENT_BASELINE}" = "true" ]; then
             EXTRA_ARGS+=(--allow-non-current-baseline)
-            EXTRA_ARGS+=(--baseline-override-reason "${{ inputs.baseline_override_reason }}")
+            EXTRA_ARGS+=(--baseline-override-reason "${BASELINE_OVERRIDE_REASON}")
           fi
           python scripts/promote.py \
-            --experiment-name "${{ inputs.experiment_name }}" \
-            --comparison-group-id "${{ inputs.comparison_group_id }}" \
-            --baseline-run-id "${{ inputs.baseline_run_id }}" \
-            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
-            --promotion-request-reason "${{ inputs.promotion_request_reason }}" \
+            --experiment-name "${EXPERIMENT_NAME}" \
+            --comparison-group-id "${COMPARISON_GROUP_ID}" \
+            --baseline-run-id "${BASELINE_RUN_ID}" \
+            --expected-selected-run-id "${EXPECTED_SELECTED_RUN_ID}" \
+            --promotion-request-reason "${PROMOTION_REQUEST_REASON}" \
             --apply \
             "${EXTRA_ARGS[@]}"
 
       - name: Validate apply candidate selection report
-        if: ${{ inputs.apply == 'true' }}
+        if: ${{ env.APPLY == 'true' }}
         run: |
           python scripts/validate_candidate_selection_report.py \
             --report-path evidence/candidate_selection/candidate_selection_report.json \
-            --expected-selected-run-id "${{ inputs.expected_selected_run_id }}" \
+            --expected-selected-run-id "${EXPECTED_SELECTED_RUN_ID}" \
             --expected-mode apply
 
       - name: Upload candidate selection report artifacts
@@ -239,5 +278,7 @@ jobs:
           set -euo pipefail
           aws ec2 revoke-security-group-ingress \
             --group-id "${EC2_SECURITY_GROUP_ID}" \
-            --ip-permissions "IpProtocol=tcp,FromPort=22,ToPort=22,IpRanges=[{CidrIp=${{ steps.runner_ip.outputs.ipv4 }}/32}]" \
+            --protocol tcp \
+            --port 22 \
+            --cidr "${RUNNER_IP}/32" \
             || echo "Revoke returned non-zero; rule may already be absent"
