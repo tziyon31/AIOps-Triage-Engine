@@ -57,6 +57,7 @@ exec mlflow server \
   ${AUTH_ARGS} \
   --host "${HOST}" \
   --port "${PORT}" \
+  --workers "${MLFLOW_WORKERS:-1}" \
   --backend-store-uri "${MLFLOW_BACKEND_STORE_URI}" \
   --serve-artifacts \
   --artifacts-destination "${MLFLOW_ARTIFACT_ROOT}" \
