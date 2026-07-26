@@ -232,7 +232,7 @@ jobs:
           echo "exit_code=${status}" >> "$GITHUB_OUTPUT"
           echo "Promotion dry-run exit code: ${status}"
           # Keep this step green so diagnostics (summary + artifacts) always run.
-          # The job is failed explicitly after upload/summary if status != 0.
+          # Final success/failure is decided after upload/summary based on apply mode.
           exit 0
 
       - name: Validate dry-run candidate selection report
@@ -282,11 +282,20 @@ jobs:
           set -euo pipefail
           REPORT_MD="evidence/candidate_selection/candidate_selection_report.md"
           REPORT_JSON="evidence/candidate_selection/candidate_selection_report.json"
+          DRY_EXIT="${{ steps.dry_run.outputs.exit_code }}"
           {
             echo "## Candidate Selection Report"
             echo
-            echo "Dry-run exit code: \`${{ steps.dry_run.outputs.exit_code }}\`"
+            echo "Apply mode: \`${APPLY}\`"
+            echo "Dry-run exit code: \`${DRY_EXIT}\`"
             echo
+            if [ "${DRY_EXIT}" = "2" ] && [ "${APPLY}" != "true" ]; then
+              echo "**Dry-run completed: no candidate selected. No MLflow mutation occurred.**"
+              echo
+            elif [ "${DRY_EXIT}" = "0" ]; then
+              echo "**Dry-run completed: candidate selection preview succeeded.**"
+              echo
+            fi
             if [ -f "${REPORT_MD}" ]; then
               cat "${REPORT_MD}"
             else
@@ -316,14 +325,32 @@ jobs:
             evidence/candidate_selection/
           if-no-files-found: warn
 
-      - name: Fail when promotion dry-run did not select a candidate
+      # Preview semantics:
+      # - apply=false + exit 2 (no candidate / blocked selection) => workflow success
+      # - apply=false + any other non-zero => workflow failure
+      # - apply=true  + any non-zero => workflow failure
+      - name: Finalize promotion dry-run outcome
         if: ${{ always() && steps.dry_run.outcome == 'success' && steps.dry_run.outputs.exit_code != '0' }}
         run: |
           set -euo pipefail
-          echo "Promotion dry-run failed with exit code ${{ steps.dry_run.outputs.exit_code }}."
+          DRY_EXIT="${{ steps.dry_run.outputs.exit_code }}"
+          echo "Promotion dry-run exit code: ${DRY_EXIT}"
+          echo "Apply mode: ${APPLY}"
+
+          if [ "${APPLY}" != "true" ] && [ "${DRY_EXIT}" = "2" ]; then
+            echo "Dry-run completed: no candidate selected. No MLflow mutation occurred."
+            echo "Selection policy was not weakened; this preview answer is valid."
+            exit 0
+          fi
+
+          echo "Promotion dry-run failed with exit code ${DRY_EXIT}."
           echo "Inspect candidate_selection_report.md in the job summary / artifacts."
-          echo "Selection policy was not weakened; no MLflow mutation occurred for apply=false."
-          exit "${{ steps.dry_run.outputs.exit_code }}"
+          if [ "${APPLY}" = "true" ]; then
+            echo "apply=true requires a successful selection; failing the workflow."
+          else
+            echo "Unexpected dry-run failure (not exit code 2); failing the workflow."
+          fi
+          exit "${DRY_EXIT}"
 
       - name: Revoke temporary SSH ingress
         if: always() && steps.authorize_ssh.outputs.authorized == 'true'

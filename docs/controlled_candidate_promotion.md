@@ -127,11 +127,18 @@ Consistent conflict behavior:
 Every workflow run:
 
 1. always executes promotion **dry-run**
-2. validates the dry-run report
+2. validates the dry-run report when a candidate was selected
 3. only if resolved `apply == "true"`, runs `--apply`
 4. validates the apply report
 
-This keeps accidental mutation hard.
+Preview semantics:
+
+- `apply=false` + `no_candidate_selected` (promote exit code `2`) → workflow **success**
+  with summary: dry-run completed, no candidate selected, no MLflow mutation
+- `apply=false` + unexpected non-zero exit → workflow **failure**
+- `apply=true` + any non-zero exit / no candidate → workflow **failure**
+
+This keeps accidental mutation hard while treating “no candidate” as a valid preview answer.
 
 ## Expected selected run id
 
