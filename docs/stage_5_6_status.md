@@ -9,7 +9,8 @@ Goals:
 - keep Application/Core boundaries stable
 - move evidence storage off the laptop
 - make remote MLflow metadata + artifacts reviewable
-- prepare for official GitHub Actions execution later
+- run official GitHub Actions experiments
+- perform controlled candidate promotion as MLflow lifecycle tagging only
 
 Non-goals for this stage (do not implement here):
 
@@ -21,19 +22,26 @@ Non-goals for this stage (do not implement here):
 
 ## Current verdict
 
-**Stage 5.6 is not complete.**
+**Stage 5.6 is complete for learning goals and ready for mentor review.**
 
-Remote MLflow infrastructure smoke is verified as non-official exploratory evidence.
+Evidence package: `docs/stage_5_6_final_verification_report.md`
 
-Module #10 official experiment writer is implemented and live-verified.
-
-Module #11 controlled candidate promotion workflow is **complete and live-verified**:
-Official Experiment → promotion dispatch payload → dry-run selection → explicit `apply=true` MLflow candidate-lifecycle mutation.
+| Capability | Status |
+|---|---|
+| Remote MLflow evidence store | verified |
+| Official Experiment workflow (Module #10) | verified |
+| Promotion dispatch payload | verified |
+| Controlled promotion rejection path | verified |
+| Controlled promotion happy path (Module #11) | verified |
+| `apply=true` mutates MLflow candidate tags only | verified |
+| Deployment / runtime traffic | **none** |
+| Known limitations | explicit (see below) |
 
 Module #11 promotion means MLflow candidate-status mutation only.
 It is **not** production deployment.
 
-Module #12 hardening / backup / mentor review remains outstanding before Stage 5.6 can be marked complete.
+Module #12 final verification / mentor review package is **complete**.
+Deferred hardening items remain listed as known limitations (Stage 16 candidates), not as unspoken gaps.
 
 ---
 
@@ -64,7 +72,7 @@ S3 stores artifacts.
 | #9 | IAM Role S3 access (no AWS keys in env file) | **done** | keys must not live in `mlflow.env` |
 | #10 | GitHub Actions official experiment writer | **done** | live-verified; OIDC SSH tunnel + official validator |
 | #11 | Controlled candidate promotion workflow | **done** | live-verified end-to-end; MLflow candidate mutation only, not deployment |
-| #12 | Hardening: HTTPS, retention, connection limits, GitOps image-tag check | **partial** | HTTP deferred; Aiven connection limit known; GitOps-lite works but stale-image skip needs hardening |
+| #12 | Final verification + mentor review package | **done** | ready for mentor review; deferred hardening listed as known limitations |
 
 Status legend:
 
@@ -90,7 +98,8 @@ Status legend:
 | Non-official smoke run | verified |
 | Official CI evidence writer | **verified** (Module #10) |
 | Controlled promotion workflow | **verified** (Module #11) |
-| Stage complete | **no** |
+| Final verification / mentor package | **verified** (Module #12) |
+| Stage learning goals complete | **yes** (mentor review pending) |
 
 ### Anchor smoke run (non-official)
 
@@ -104,6 +113,16 @@ Status legend:
 | Artifact | `verification/remote_mlflow_smoke.txt` |
 
 Details: `docs/remote_mlflow_verification_report.md`
+
+### Anchor official happy-path (Module #11)
+
+| Field | Value |
+|---|---|
+| Official Experiment | #11 (`targeted`) |
+| `comparison_group_id` | `promotion_happy_path_controlled_fixture-4cc59bc8-20260726-121304-25b3d12d` |
+| `baseline_run_id` | `1ad2ad1262c04cedbf21953e2ee1b2de` |
+| Selected / `current_candidate` | `23821d21be4846f0bf593607e9422b49` |
+| Eligible, not selected | `62e087ead4574d9399d85e6c8cbeabc8` |
 
 ---
 
@@ -195,16 +214,32 @@ Docs: `docs/controlled_candidate_promotion.md`
 
 ---
 
+## Module #12 notes
+
+**Status: Complete / Ready for mentor review**
+
+Deliverables:
+
+- `docs/stage_5_6_final_verification_report.md`
+- `docs/mentor_review_questions_stage_5_6.md`
+- `docs/stage_5_6_demo_script.md`
+
+Module #12 closes Stage 5.6 by packaging verified evidence and explicit limitations.
+It does **not** implement production HTTPS, enterprise RBAC, or deployment.
+
+---
+
 ## Known limitations
 
-1. Transport is HTTP on the EC2 host; HTTPS/reverse proxy deferred (Module #12).
+1. Transport is HTTP on the EC2 host; HTTPS/reverse proxy deferred (Stage 16 candidate).
 2. Aiven plan connection limit is low; connection exhaustion was observed during overlapping containers.
-3. GitOps-lite may skip rebuild when git SHA matches even if running image tag is stale (Module #12).
+3. GitOps-lite may skip rebuild when git SHA matches even if running image tag is stale (Stage 16 candidate).
 4. Experiments created before proxy mode keep `s3://` artifact roots forever.
 5. No enterprise RBAC yet; Basic Auth only.
 6. AI-assisted PR quality gate is a human review contract; it does not automatically detect AI-generated code.
-7. Module #11 is complete and live-verified; Stage 5.6 still needs Module #12 hardening/backup/mentor review before stage completion.
+7. Happy-path fixture proves workflow mechanics, not real-world model superiority.
 8. Module #10/#11 workflows require repository secrets/OIDC role wiring for live dispatch.
+9. Selected `current_candidate` is not production deployment.
 
 ---
 
@@ -220,16 +255,20 @@ A failed meaningful gate still blocks merge.
 
 ---
 
-## Next modules
+## Next after Stage 5.6
 
-Recommended order:
+Recommended mentor-approved follow-ons (not required to call Stage 5.6 learning-complete):
 
-1. **Module #12** remaining hardening — HTTPS, retention policy enforcement, GitOps image-tag equality check, Postgres connection hygiene, backup/mentor review
+1. Stage 16 security upgrades — HTTPS, retention, connection hygiene, image-tag equality hardening, stronger auth/RBAC
+2. Later stages — serving / deployment only after explicit promotion-to-runtime design
 
 ---
 
 ## Related documents
 
+- `docs/stage_5_6_final_verification_report.md`
+- `docs/mentor_review_questions_stage_5_6.md`
+- `docs/stage_5_6_demo_script.md`
 - `docs/remote_mlflow_evidence_store.md`
 - `docs/remote_mlflow_deployment_runbook.md`
 - `docs/remote_mlflow_live_verification.md`

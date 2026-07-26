@@ -288,6 +288,9 @@ Important:
 
 - `docs/promotion.md` — candidate selection policy behavior
 - `docs/stage_5_6_status.md` — Stage 5.6 module board
+- `docs/stage_5_6_final_verification_report.md` — Stage 5.6 closeout evidence
+- `docs/stage_5_6_demo_script.md` — mentor demo walkthrough
+- `docs/mentor_review_questions_stage_5_6.md` — mentor review prompts
 - `docs/remote_mlflow_evidence_store.md` — remote evidence ownership
 - `.github/workflows/promote-candidate.yml` — official apply workflow
 - `.github/workflows/run-experiment.yml` — official experiment writer (Module #10)
