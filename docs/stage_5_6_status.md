@@ -25,9 +25,12 @@ Non-goals for this stage (do not implement here):
 
 Remote MLflow infrastructure smoke is verified as non-official exploratory evidence.
 
-Module #10 official experiment workflow is implemented in-repo (GitHub-hosted runner + OIDC + SSH tunnel), but still requires secret/OIDC wiring and a first live dispatch.
+Module #10 official experiment workflow is **done and live-verified**:
+Official Experiment #2 succeeded on GitHub-hosted `ubuntu-latest` using OIDC + temporary SSH ingress + SSH tunnel.
 
-Official promotion workflow (Module #11) is still outstanding.
+Official promotion workflow (Module #11) remains **not_started**.
+
+A passing official experiment is **evidence only**, not promotion.
 
 ---
 
@@ -56,7 +59,7 @@ S3 stores artifacts.
 | #7 | S3 artifact destination under `mlflow/` | **done** | server-side destination |
 | #8 | Artifact proxy (`mlflow-artifacts:/` + `--serve-artifacts`) | **done** | verified by smoke |
 | #9 | IAM Role S3 access (no AWS keys in env file) | **done** | keys must not live in `mlflow.env` |
-| #10 | GitHub Actions official experiment writer | **done** | `run-experiment.yml` + OIDC SSH tunnel + `mlflow_evidence.py` + official validator |
+| #10 | GitHub Actions official experiment writer | **done** | live-verified: Official Experiment #2 succeeded |
 | #11 | Official promotion workflow (apply only via Actions) | **not_started** | no official `--apply` automation yet |
 | #12 | Hardening: HTTPS, retention, connection limits, GitOps image-tag check | **partial** | HTTP deferred; Aiven connection limit known; GitOps-lite works but stale-image skip needs hardening |
 
@@ -82,10 +85,10 @@ Status legend:
 | Artifact proxy | verified |
 | Basic Auth + persistent auth DB | verified |
 | Non-official smoke run | verified |
-| Official CI evidence | **implemented, pending first live official dispatch** |
+| Official CI evidence | **verified** (Official Experiment #2) |
 | Stage complete | **no** |
 
-### Anchor smoke run (non-official)
+### Anchor local smoke run (non-official)
 
 | Field | Value |
 |---|---|
@@ -96,6 +99,19 @@ Status legend:
 | `official` | `false` |
 | Artifact | `verification/remote_mlflow_smoke.txt` |
 
+### Anchor official experiment run (Module #10)
+
+| Field | Value |
+|---|---|
+| Workflow | `Official Experiment` |
+| Workflow run | Official Experiment #2 |
+| Result | succeeded |
+| Runner | GitHub-hosted `ubuntu-latest` |
+| MLflow experiment | `aiops-triage/stage-5-6/official-experiments` |
+| MLflow run name | `smoke_logistic_regression` |
+| Evidence class | official experiment evidence |
+| Promotion? | **No** |
+
 Details: `docs/remote_mlflow_verification_report.md`
 
 ---
@@ -105,7 +121,7 @@ Details: `docs/remote_mlflow_verification_report.md`
 | Class | Current state |
 |---|---|
 | Local exploratory smoke | Exists and verified |
-| Official GitHub Actions experiment | Implemented (Module #10); requires secrets + first live dispatch |
+| Official GitHub Actions experiment | Exists and live-verified (Module #10) |
 | Official promotion apply | Not implemented (Module #11) |
 
 Do not treat laptop smoke runs as promotion source of truth.
@@ -117,7 +133,7 @@ A passing official experiment is **evidence only**, not promotion.
 
 Self-hosted GitHub runners were **rejected** for this public repository because a compromised workflow could expose a long-lived machine with privileged access.
 
-Selected design:
+Selected design (live-verified by Official Experiment #2):
 
 ```text
 GitHub-hosted ubuntu-latest
@@ -128,12 +144,15 @@ GitHub-hosted ubuntu-latest
   -> always revoke SG rule
 ```
 
-Constraints:
+Constraints verified for the successful run:
 
-- MLflow port 5000 remains private on EC2 (not publicly exposed)
+- MLflow port 5000 remained private on EC2 (not publicly exposed)
+- Access used SSH tunnel to `http://127.0.0.1:5000`
+- Temporary SSH ingress opened only for the GitHub runner IP
+- Temporary SSH ingress revoked at workflow end
 - No AWS access keys committed
 - No MLflow passwords committed
-- Official runs must use committed YAML under `config/experiments/`
+- Official runs use committed YAML under `config/experiments/`
 
 ---
 
@@ -146,7 +165,6 @@ Constraints:
 5. No enterprise RBAC yet; Basic Auth only.
 6. Official promotion automation is not implemented yet (Module #11).
 7. AI-assisted PR quality gate is a human review contract; it does not automatically detect AI-generated code.
-8. Module #10 workflow requires repository secrets/OIDC role wiring before the first live official run.
 
 ---
 
@@ -168,7 +186,6 @@ Recommended order:
 
 1. **Module #11** — official promotion workflow
 2. **Module #12** remaining hardening — HTTPS, retention policy enforcement, GitOps image-tag equality check, Postgres connection hygiene
-3. First live dispatch of **Official Experiment** after secrets/OIDC are configured
 
 ---
 

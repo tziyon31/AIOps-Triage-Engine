@@ -20,7 +20,7 @@ This does **not** change runtime Application/Core behavior.
 This verification:
 
 - does **not** modify `src/log_triage/*` runtime decision paths
-- does **not** implement GitHub Actions official writer (Module #10)
+- documents Module #10 official writer as live-verified separately from local smoke
 - does **not** implement official promotion workflow (Module #11)
 - does **not** claim Stage 5.6 complete
 
@@ -83,7 +83,7 @@ EC2 t4g.small + Elastic IP
 | 15 | Security Group restricted to operator IP | PASS |
 | 16 | Non-official remote smoke verified | PASS |
 | 17 | HTTPS / reverse proxy | NOT STARTED (deferred) |
-| 18 | GitHub Actions official writer | NOT STARTED (Module #10) |
+| 18 | GitHub Actions official writer | PASS (Module #10; Official Experiment #2) |
 | 19 | Official promotion workflow | NOT STARTED (Module #11) |
 
 ---
@@ -181,7 +181,7 @@ Rules:
 | Smoke tagged `official=false` | tag present | PASS | non-official |
 | Smoke artifact present | `verification/remote_mlflow_smoke.txt` | PASS | |
 | HTTPS | TLS termination | FAIL / DEFERRED | HTTP for now |
-| Official CI writer | GitHub Actions workflow | NOT STARTED | Module #10 |
+| Official CI writer | GitHub Actions workflow | PASS | Module #10; Official Experiment #2 |
 | Official promotion apply | GitHub Actions only | NOT STARTED | Module #11 |
 
 ### Verified non-official smoke metadata
@@ -201,6 +201,30 @@ Rules:
 | Evidence class | **local exploratory / non-official** |
 | Overall result | PASS (infra smoke only) |
 
+### Verified official experiment metadata (Module #10)
+
+| Field | Value |
+|---|---|
+| Verification date | `2026-07-26` |
+| Workflow | `Official Experiment` |
+| Workflow run | Official Experiment #2 |
+| Result | succeeded |
+| Runner | GitHub-hosted `ubuntu-latest` |
+| MLflow experiment | `aiops-triage/stage-5-6/official-experiments` |
+| MLflow run name | `smoke_logistic_regression` |
+| Evidence class | **official experiment evidence** |
+| Promotion? | **No** |
+| Overall result | PASS (evidence only) |
+
+Security notes for the official run:
+
+- self-hosted runner rejected (public repository)
+- AWS OIDC used for temporary credentials
+- temporary SSH ingress for runner IP only
+- SSH tunnel to `http://127.0.0.1:5000`
+- MLflow port 5000 not exposed publicly
+- temporary SSH ingress revoked at end
+
 ---
 
 ## Official vs Local Evidence
@@ -208,10 +232,11 @@ Rules:
 | Evidence class | Producer | `official` tag | Accepted as promotion evidence? |
 |---|---|---|---|
 | Local exploratory smoke | operator laptop + `scripts/verify_remote_mlflow.py` | `false` | No |
-| Official experiment run | GitHub Actions (Module #10) | `true` | Yes, when Module #10 exists |
+| Official experiment run | GitHub Actions (Module #10) | `true` | Evidence only — not promotion |
 | Official promotion apply | GitHub Actions (Module #11) | auditable apply | Yes, when Module #11 exists |
 
-Current verified smoke is **local exploratory only**.
+Local exploratory smoke remains non-official.
+Official Experiment #2 is workflow-owned evidence, **not** a promotion decision.
 
 ---
 
@@ -221,7 +246,7 @@ Current verified smoke is **local exploratory only**.
 - Aiven connection limit is low on the current plan; watch connection exhaustion
 - GitOps skip logic can ignore stale image tags when git SHA already matches
 - Old experiments created with `s3://` artifact roots remain non-proxy forever
-- No official experiment writer yet (Module #10)
+- Official experiment writer is live-verified (Module #10)
 - No official promotion workflow yet (Module #11)
 
 ## Related Documents
