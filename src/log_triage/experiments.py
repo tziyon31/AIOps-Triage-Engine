@@ -54,6 +54,7 @@ class ExperimentConfig:
     variants: list[VariantDefinition]
     experiment_config_path: str
     experiment_config_sha256: str
+    baseline_variant_name: str | None = None
 
 
 def stable_json_sha256(payload: dict[str, Any] | list[Any]) -> str:
@@ -178,6 +179,54 @@ def build_model_family_variants(
     ]
 
 
+def build_variant_baseline_tags(
+    *,
+    variant_name: str,
+    baseline_variant_name: str | None,
+) -> dict[str, str] | None:
+    """Return explicit baseline/candidate role tags when config declares a baseline."""
+    if baseline_variant_name is None or not str(baseline_variant_name).strip():
+        return None
+
+    baseline_name = str(baseline_variant_name).strip()
+    is_baseline = variant_name == baseline_name
+
+    return {
+        "baseline": "true" if is_baseline else "false",
+        "variant_role": "baseline" if is_baseline else "candidate",
+        "baseline_variant_name": baseline_name,
+    }
+
+
+def validate_baseline_variant_name(
+    *,
+    baseline_variant_name: str | None,
+    variants: list[VariantDefinition],
+    require_when_multiple_variants: bool = True,
+) -> list[str]:
+    errors: list[str] = []
+    variant_names = [variant.variant_name for variant in variants]
+
+    if baseline_variant_name is None or not str(baseline_variant_name).strip():
+        if require_when_multiple_variants and len(variants) > 1:
+            errors.append(
+                "baseline_variant_name is required when the experiment defines "
+                "more than one variant (needed for promotion dispatch)."
+            )
+        return errors
+
+    baseline_name = str(baseline_variant_name).strip()
+    matches = [name for name in variant_names if name == baseline_name]
+
+    if len(matches) != 1:
+        errors.append(
+            "baseline_variant_name must match exactly one variant_name; "
+            f"got {baseline_name!r}, available={variant_names}"
+        )
+
+    return errors
+
+
 def variant_to_dict(variant: VariantDefinition) -> dict[str, Any]:
     return asdict(variant)
 
@@ -231,6 +280,18 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
         for item in raw_config["variants"]
     ]
 
+    baseline_variant_name = raw_config.get("baseline_variant_name")
+    if baseline_variant_name is not None:
+        baseline_variant_name = str(baseline_variant_name).strip() or None
+
+    baseline_errors = validate_baseline_variant_name(
+        baseline_variant_name=baseline_variant_name,
+        variants=variants,
+        require_when_multiple_variants=True,
+    )
+    if baseline_errors:
+        raise ValueError("; ".join(baseline_errors))
+
     return ExperimentConfig(
         experiment_name=raw_config["experiment_name"],
         comparison_type=raw_config["comparison_type"],
@@ -240,6 +301,7 @@ def load_experiment_config(path: str | Path) -> ExperimentConfig:
         variants=variants,
         experiment_config_path=str(config_path),
         experiment_config_sha256=file_sha256(config_path),
+        baseline_variant_name=baseline_variant_name,
     )
 
 
@@ -253,6 +315,7 @@ def experiment_config_to_dict(config: ExperimentConfig) -> dict[str, Any]:
         "variants": [variant_to_dict(variant) for variant in config.variants],
         "experiment_config_path": config.experiment_config_path,
         "experiment_config_sha256": config.experiment_config_sha256,
+        "baseline_variant_name": config.baseline_variant_name,
     }
 
 
@@ -339,5 +402,13 @@ def validate_experiment_config(
                 f"({variant_max_iter}) does not match training.yaml "
                 f"model.max_iter ({expected_model_max_iter})."
             )
+
+    errors.extend(
+        validate_baseline_variant_name(
+            baseline_variant_name=experiment_config.baseline_variant_name,
+            variants=experiment_config.variants,
+            require_when_multiple_variants=True,
+        )
+    )
 
     return errors

@@ -1,6 +1,7 @@
 experiment_name: model_family_baseline
 comparison_type: model_family
 changed_variable: model_family
+baseline_variant_name: manual_tfidf_logistic_regression
 
 controlled_variables:
   - raw_data

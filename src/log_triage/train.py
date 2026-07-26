@@ -66,6 +66,7 @@ from src.log_triage.experiments import (
     VariantDefinition,
     build_evaluation_code_identity,
     build_feature_pipeline_identity,
+    build_variant_baseline_tags,
     evaluation_code_identity_to_dict,
     experiment_config_to_dict,
     feature_pipeline_identity_to_dict,
@@ -538,6 +539,13 @@ def log_mlflow_outputs(artifact: dict, artifact_dir: Path) -> None:
                 "model_family": variant.get("model_family", "unknown"),
             }
         )
+
+        baseline_tags = build_variant_baseline_tags(
+            variant_name=str(variant.get("variant_name", "")),
+            baseline_variant_name=experiment_config.get("baseline_variant_name"),
+        )
+        if baseline_tags:
+            mlflow.set_tags(baseline_tags)
 
     if feature_pipeline:
         mlflow.set_tags(

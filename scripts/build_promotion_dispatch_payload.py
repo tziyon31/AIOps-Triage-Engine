@@ -92,34 +92,38 @@ def _env(*names: str) -> str:
     return ""
 
 
-def is_baseline_like_run(run: dict[str, Any]) -> bool:
+def is_explicit_baseline_run(run: dict[str, Any]) -> bool:
+    """True only when MLflow tags explicitly mark the run as baseline."""
     tags = run.get("tags") or {}
-    variant_name = str(tags.get("variant_name", "")).lower()
-    experiment_name = str(tags.get("experiment_name", "")).lower()
-    model_family = str(tags.get("model_family", ""))
-
-    return (
-        "logistic_regression" in variant_name
-        or "baseline" in experiment_name
-        or model_family == "LogisticRegression"
-    )
+    baseline = str(tags.get("baseline", "")).strip().lower()
+    variant_role = str(tags.get("variant_role", "")).strip().lower()
+    return baseline == "true" or variant_role == "baseline"
 
 
 def infer_baseline_run_id(runs: list[dict[str, Any]]) -> tuple[str, list[str]]:
+    """
+    Resolve baseline_run_id from explicit MLflow tags only.
+
+    experiment_name containing "baseline" or model_family == LogisticRegression
+    is intentionally NOT treated as baseline evidence.
+    """
     warnings: list[str] = []
-    candidates = [run for run in runs if is_baseline_like_run(run)]
+    candidates = [run for run in runs if is_explicit_baseline_run(run)]
 
     if len(candidates) == 1:
         return candidates[0]["run_id"], warnings
 
     if not candidates:
         warnings.append(
-            "baseline_run_id could not be inferred: no baseline-like run found"
+            "baseline_run_id missing: no run tagged baseline=true / "
+            "variant_role=baseline. Re-run Official Experiment with "
+            "baseline_variant_name in the experiment config."
         )
     else:
         warnings.append(
-            "baseline_run_id could not be inferred safely: "
-            f"found {len(candidates)} baseline-like runs"
+            "baseline_run_id ambiguous: found "
+            f"{len(candidates)} runs tagged as baseline. "
+            "Fix experiment metadata so exactly one run has baseline=true."
         )
     return "", warnings
 

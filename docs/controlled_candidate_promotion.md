@@ -49,12 +49,21 @@ Local `--apply` is not the official promotion path.
 1. Dispatch **Official Experiment** with a comparison config, for example:
    - `experiment_config`: `config/experiments/model_family.yaml`
    - `compare_variants`: `1`
-2. After validation, the workflow builds `promotion_dispatch_payload.json`.
-3. Copy that JSON from the job summary or downloaded artifact.
-4. Dispatch **Controlled Candidate Promotion** and paste the JSON into `promotion_request_json`.
-5. Keep `apply=false` for the first dry-run preview.
-6. Review the candidate selection report.
-7. Only then dispatch again with `apply=true` (update the JSON `apply` field, or use individual inputs carefully).
+2. The experiment config must declare an explicit baseline, for example:
+
+```yaml
+baseline_variant_name: manual_tfidf_logistic_regression
+```
+
+3. Training tags the matching run with `baseline=true` / `variant_role=baseline`
+   and other variants with `baseline=false` / `variant_role=candidate`.
+4. After validation, the workflow builds `promotion_dispatch_payload.json`
+   and fills `baseline_run_id` from those tags (no manual baseline lookup).
+5. Copy that JSON from the job summary or downloaded artifact.
+6. Dispatch **Controlled Candidate Promotion** and paste the JSON into `promotion_request_json`.
+7. Keep `apply=false` for the first dry-run preview.
+8. Review the candidate selection report.
+9. Only then dispatch again with `apply=true` (update the JSON `apply` field, or use individual inputs carefully).
 
 Important:
 
@@ -64,6 +73,9 @@ promotion_dispatch_payload.json
   ≠ approval
   ≠ automatic apply
 ```
+
+Payload warnings mean broken/missing experiment metadata
+(for example no run tagged `baseline=true`), not a normal happy-path step.
 
 ## Workflow
 
@@ -137,6 +149,13 @@ and exits non-zero on mismatch when provided.
 ## Promotion dispatch payload schema
 
 Built by `scripts/build_promotion_dispatch_payload.py` after Official Experiment comparison runs.
+
+Baseline resolution:
+
+- Uses explicit MLflow tags (`baseline=true` / `variant_role=baseline`)
+- Does **not** infer baseline from `experiment_name` containing `"baseline"`
+- Does **not** infer baseline only because `model_family == LogisticRegression`
+- Empty `baseline_run_id` + warnings means missing/broken experiment metadata
 
 ```json
 {
