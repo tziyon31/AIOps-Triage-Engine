@@ -156,16 +156,39 @@ jobs:
           test -f "${CONFIG_PATH}"
           echo "Using experiment config: ${CONFIG_PATH}"
 
+      # Local artifact for deterministic contract tests only (e.g. predict.py).
+      # This step must NOT write remote MLflow evidence and must NOT be official.
+      - name: Prepare local artifact for deterministic tests
+        env:
+          LOG_TRIAGE_DISABLE_LLM: "1"
+          LOG_TRIAGE_DISABLE_MLFLOW: "1"
+          LOG_TRIAGE_OFFICIAL_RUN: "false"
+          LOG_TRIAGE_RUN_SOURCE: "local_test_artifact"
+        run: python -m src.log_triage.train
+
       - name: Basic lint / syntax check
         run: python -m compileall src tests scripts
 
       - name: Run deterministic tests
+        env:
+          LOG_TRIAGE_DISABLE_LLM: "1"
+          LOG_TRIAGE_DISABLE_MLFLOW: "1"
+          LOG_TRIAGE_OFFICIAL_RUN: "false"
         run: python -m pytest -v -s -m "not integration and not llm_integration"
 
+      # Official evidence run: remote MLflow enabled, official=true.
       - name: Run official experiment
+        env:
+          LOG_TRIAGE_DISABLE_LLM: "1"
+          LOG_TRIAGE_DISABLE_MLFLOW: "0"
+          LOG_TRIAGE_OFFICIAL_RUN: "true"
+          LOG_TRIAGE_RUN_SOURCE: "github_actions"
         run: python -m src.log_triage.train
 
       - name: Validate official MLflow evidence
+        env:
+          LOG_TRIAGE_DISABLE_MLFLOW: "0"
+          LOG_TRIAGE_OFFICIAL_RUN: "true"
         run: python scripts/validate_official_mlflow_run.py
 
       - name: Revoke temporary SSH ingress
