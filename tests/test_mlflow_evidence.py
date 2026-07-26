@@ -11,6 +11,8 @@ from src.log_triage.mlflow_evidence import (
 def test_local_default_evidence_tags_are_not_official(monkeypatch):
     monkeypatch.delenv("LOG_TRIAGE_OFFICIAL_RUN", raising=False)
     monkeypatch.delenv("LOG_TRIAGE_RUN_SOURCE", raising=False)
+    monkeypatch.delenv("LOG_TRIAGE_COMPARE_VARIANTS", raising=False)
+    monkeypatch.delenv("LOG_TRIAGE_EXPERIMENT_CONFIG", raising=False)
     monkeypatch.delenv("GITHUB_SHA", raising=False)
     monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
     monkeypatch.setenv(

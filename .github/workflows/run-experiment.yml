@@ -27,27 +27,15 @@ jobs:
     name: official-experiment
     runs-on: ubuntu-latest
     env:
-      LOG_TRIAGE_DISABLE_LLM: "1"
-      LOG_TRIAGE_DISABLE_MLFLOW: "0"
-      LOG_TRIAGE_EXPERIMENT_CONFIG: ${{ inputs.experiment_config }}
-      LOG_TRIAGE_COMPARE_VARIANTS: ${{ inputs.compare_variants }}
-      LOG_TRIAGE_OFFICIAL_RUN: "true"
-      LOG_TRIAGE_RUN_SOURCE: github_actions
-      LOG_TRIAGE_RUN_REASON: ${{ inputs.run_reason }}
-      LOG_TRIAGE_RUN_OWNER: ${{ github.actor }}
-      LOG_TRIAGE_GIT_SHA: ${{ github.sha }}
-      LOG_TRIAGE_WORKFLOW_RUN_ID: ${{ github.run_id }}
-      LOG_TRIAGE_WORKFLOW_NAME: ${{ github.workflow }}
-      LOG_TRIAGE_ACTOR: ${{ github.actor }}
-      LOG_TRIAGE_REPOSITORY: ${{ github.repository }}
-      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
-      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
-      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
-      MLFLOW_EXPERIMENT_NAME: aiops-triage/stage-5-6/official-experiments
+      # Infrastructure only. Do not put experiment/compare/official flags here —
+      # they leak into local artifact prep and deterministic pytest.
       AWS_REGION: ${{ secrets.AWS_REGION }}
       EC2_HOST: ${{ secrets.EC2_HOST }}
       EC2_SSH_USER: ${{ secrets.EC2_SSH_USER }}
       EC2_SECURITY_GROUP_ID: ${{ secrets.EC2_SECURITY_GROUP_ID }}
+      MLFLOW_TRACKING_URI: http://127.0.0.1:5000
+      MLFLOW_TRACKING_USERNAME: ${{ secrets.MLFLOW_TRACKING_USERNAME }}
+      MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
 
     steps:
       - name: Checkout repository
@@ -206,6 +194,8 @@ jobs:
           if [ -f pyproject.toml ]; then pip install -e .; fi
 
       - name: Validate committed experiment config path
+        env:
+          LOG_TRIAGE_EXPERIMENT_CONFIG: ${{ inputs.experiment_config }}
         run: |
           set -euo pipefail
           CONFIG_PATH="${LOG_TRIAGE_EXPERIMENT_CONFIG}"
@@ -236,6 +226,8 @@ jobs:
           LOG_TRIAGE_DISABLE_MLFLOW: "1"
           LOG_TRIAGE_OFFICIAL_RUN: "false"
           LOG_TRIAGE_RUN_SOURCE: "local_test_artifact"
+          LOG_TRIAGE_EXPERIMENT_CONFIG: config/experiments/smoke_official_run.yaml
+          LOG_TRIAGE_COMPARE_VARIANTS: "0"
         run: python -m src.log_triage.train
 
       - name: Basic lint / syntax check
@@ -246,6 +238,8 @@ jobs:
           LOG_TRIAGE_DISABLE_LLM: "1"
           LOG_TRIAGE_DISABLE_MLFLOW: "1"
           LOG_TRIAGE_OFFICIAL_RUN: "false"
+          LOG_TRIAGE_RUN_SOURCE: "local_test"
+          LOG_TRIAGE_COMPARE_VARIANTS: "0"
         run: python -m pytest -v -s -m "not integration and not llm_integration"
 
       # Official evidence run: remote MLflow enabled, official=true.
@@ -253,14 +247,27 @@ jobs:
         env:
           LOG_TRIAGE_DISABLE_LLM: "1"
           LOG_TRIAGE_DISABLE_MLFLOW: "0"
+          LOG_TRIAGE_EXPERIMENT_CONFIG: ${{ inputs.experiment_config }}
+          LOG_TRIAGE_COMPARE_VARIANTS: ${{ inputs.compare_variants }}
           LOG_TRIAGE_OFFICIAL_RUN: "true"
-          LOG_TRIAGE_RUN_SOURCE: "github_actions"
+          LOG_TRIAGE_RUN_SOURCE: github_actions
+          LOG_TRIAGE_RUN_REASON: ${{ inputs.run_reason }}
+          LOG_TRIAGE_RUN_OWNER: ${{ github.actor }}
+          LOG_TRIAGE_GIT_SHA: ${{ github.sha }}
+          LOG_TRIAGE_WORKFLOW_RUN_ID: ${{ github.run_id }}
+          LOG_TRIAGE_WORKFLOW_NAME: ${{ github.workflow }}
+          LOG_TRIAGE_ACTOR: ${{ github.actor }}
+          LOG_TRIAGE_REPOSITORY: ${{ github.repository }}
+          MLFLOW_EXPERIMENT_NAME: aiops-triage/stage-5-6/official-experiments
         run: python -m src.log_triage.train
 
       - name: Validate official MLflow evidence
         env:
           LOG_TRIAGE_DISABLE_MLFLOW: "0"
           LOG_TRIAGE_OFFICIAL_RUN: "true"
+          LOG_TRIAGE_GIT_SHA: ${{ github.sha }}
+          LOG_TRIAGE_WORKFLOW_RUN_ID: ${{ github.run_id }}
+          MLFLOW_EXPERIMENT_NAME: aiops-triage/stage-5-6/official-experiments
         run: python scripts/validate_official_mlflow_run.py
 
       - name: Revoke temporary SSH ingress
