@@ -270,6 +270,44 @@ jobs:
           MLFLOW_EXPERIMENT_NAME: aiops-triage/stage-5-6/official-experiments
         run: python scripts/validate_official_mlflow_run.py
 
+      - name: Build promotion dispatch payload
+        if: ${{ inputs.compare_variants == '1' }}
+        env:
+          LOG_TRIAGE_WORKFLOW_NAME: ${{ github.workflow }}
+          LOG_TRIAGE_WORKFLOW_RUN_ID: ${{ github.run_id }}
+          LOG_TRIAGE_GIT_SHA: ${{ github.sha }}
+          LOG_TRIAGE_ACTOR: ${{ github.actor }}
+          MLFLOW_EXPERIMENT_NAME: aiops-triage/stage-5-6/official-experiments
+        run: |
+          set -euo pipefail
+          python scripts/build_promotion_dispatch_payload.py \
+            --experiment-name "aiops-triage/stage-5-6/official-experiments" \
+            --discover-from-workflow-run-id "${{ github.run_id }}" \
+            --git-sha "${{ github.sha }}" \
+            --promotion-request-reason "Prepared from Official Experiment ${{ github.run_id }}; review before Controlled Candidate Promotion dry-run." \
+            --output-path evidence/candidate_selection/promotion_dispatch_payload.json
+
+          {
+            echo "## Promotion Dispatch Payload"
+            echo
+            echo "This JSON is a **promotion request template**, not an approval."
+            echo
+            echo "Copy it into **Controlled Candidate Promotion** → \`promotion_request_json\`."
+            echo "Keep \`apply\` as \`false\` for the first dry-run."
+            echo
+            echo '```json'
+            cat evidence/candidate_selection/promotion_dispatch_payload.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload promotion dispatch payload
+        if: ${{ always() && inputs.compare_variants == '1' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: promotion-dispatch-payload-${{ github.run_id }}
+          path: evidence/candidate_selection/promotion_dispatch_payload.json
+          if-no-files-found: warn
+
       - name: Revoke temporary SSH ingress
         if: always() && steps.authorize_ssh.outputs.authorized == 'true'
         run: |

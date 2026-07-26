@@ -31,8 +31,12 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--expected-selected-run-id",
-        required=True,
-        help="Expected selected candidate run id.",
+        required=False,
+        default=None,
+        help=(
+            "Expected selected candidate run id. Optional for dry-run; "
+            "required by the Controlled Candidate Promotion workflow when apply=true."
+        ),
     )
     parser.add_argument(
         "--expected-mode",
@@ -61,7 +65,7 @@ def load_report(report_path: Path) -> dict[str, Any]:
 def validate_candidate_selection_report(
     *,
     report: dict[str, Any],
-    expected_selected_run_id: str,
+    expected_selected_run_id: str | None,
     expected_mode: str,
 ) -> list[str]:
     errors: list[str] = []
@@ -89,11 +93,17 @@ def validate_candidate_selection_report(
     if not isinstance(selected, dict):
         errors.append("selected_candidate is missing")
     else:
-        actual_run_id = selected.get("run_id")
-        if actual_run_id != expected_selected_run_id:
+        expected = (expected_selected_run_id or "").strip()
+        if expected:
+            actual_run_id = selected.get("run_id")
+            if actual_run_id != expected:
+                errors.append(
+                    "selected_candidate.run_id mismatch: "
+                    f"expected={expected} actual={actual_run_id}"
+                )
+        elif expected_mode == "apply":
             errors.append(
-                "selected_candidate.run_id mismatch: "
-                f"expected={expected_selected_run_id} actual={actual_run_id}"
+                "expected_selected_run_id is required when expected-mode=apply"
             )
 
     for field in REQUIRED_TRACEABILITY_FIELDS:
@@ -107,7 +117,7 @@ def validate_candidate_selection_report(
 def print_summary(
     *,
     report: dict[str, Any],
-    expected_selected_run_id: str,
+    expected_selected_run_id: str | None,
     expected_mode: str,
 ) -> None:
     selected = report.get("selected_candidate") or {}
@@ -115,7 +125,7 @@ def print_summary(
     print(f"- expected_mode: {expected_mode}")
     print(f"- report_mode: {report.get('mode')}")
     print(f"- selection_status: {report.get('selection_status')}")
-    print(f"- expected_selected_run_id: {expected_selected_run_id}")
+    print(f"- expected_selected_run_id: {expected_selected_run_id or ''}")
     print(f"- selected_run_id: {selected.get('run_id')}")
     print(f"- comparison_contract: {(report.get('comparison_contract') or {}).get('status')}")
     print(f"- baseline_guard: {(report.get('baseline_guard') or {}).get('status')}")
